@@ -1,3 +1,8 @@
+> **OpenTS SpawnMod:** bugs and ideas about this mod go to this repository's
+> [Issues](https://github.com/alkern-projects/OpenTS-SpawnMod/issues), not to the
+> OpenTS project. The guide below is the upstream OpenTS contributing guide, kept
+> for reference.
+
 # Contributing to OpenTS
 
 OpenTS welcomes focused bug reports, proposals, documentation improvements, and
