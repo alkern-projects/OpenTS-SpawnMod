@@ -73,9 +73,11 @@
 
 
 /*
-**	Fast construction cheat: how long every build takes, in real milliseconds.
+**	Fast construction cheat: how long a build takes, in real milliseconds. Vehicles take a
+**	little longer than everything else.
 */
-#define	FAST_BUILD_MS	1000
+#define	FAST_BUILD_MS			1000
+#define	FAST_BUILD_VEHICLE_MS	2000
 
 namespace {
 
@@ -183,7 +185,8 @@ void FactoryClass::AI(void)
 	if (!IsSuspended && (Object != NULL || SpecialItem)) {
 
 		/*
-		**	Fast construction cheat: every build takes FAST_BUILD_MS of real time. Progress
+		**	Fast construction cheat: every build takes FAST_BUILD_MS of real time (vehicles
+**	FAST_BUILD_VEHICLE_MS). Progress
 		**	follows the clock, but a long gap (a paused game) only counts a tenth of a second,
 		**	so production does not jump ahead. Each step is still paid for; without the money
 		**	production waits.
@@ -200,7 +203,8 @@ void FactoryClass::AI(void)
 
 			ULONGLONG elapsed = std::min<ULONGLONG>(now - state.Last, 100);
 			state.Last = now;
-			state.Stage = std::min(state.Stage + double(elapsed) * STEP_COUNT / FAST_BUILD_MS, (double)STEP_COUNT);
+			int duration = (Object != NULL && Object->RTTI == RTTI_UNIT) ? FAST_BUILD_VEHICLE_MS : FAST_BUILD_MS;
+			state.Stage = std::min(state.Stage + double(elapsed) * STEP_COUNT / duration, (double)STEP_COUNT);
 
 			while (Fetch_Stage() < (int)state.Stage) {
 				int cost = std::min(Cost_Per_Tick(), Balance);

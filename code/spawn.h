@@ -87,7 +87,7 @@ class SpawnPanelClass : public GadgetClass
 extern SpawnPanelClass SpawnPanel;
 
 /*
-**	Cheat: while set, everything the player's factories build takes one second. Campaign and
-**	skirmish only. Not saved.
+**	Cheat: while set, everything the player's factories build takes one second, vehicles two.
+**	Campaign and skirmish only. Not saved.
 */
 extern bool CheatFastBuild;

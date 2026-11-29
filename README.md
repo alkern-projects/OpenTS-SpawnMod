@@ -20,7 +20,7 @@ OpenTS 0.1.0. Everything else is upstream OpenTS.
 | Attack move | Bind `AttackMove=` in the `[Hotkey]` section of `KEYBOARD.INI` (for example `AttackMove=65` for A). Press it, then left click a destination: the selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Also works on the radar. |
 | Time-based scrolling | Edge and drag scrolling move at the same speed on every computer, instead of speeding up with the frame rate. The Scroll Rate slider works as intended again. |
 | Spawn panel | Bind `SpawnPanel=` in `KEYBOARD.INI`. Opens a cheat panel to place any unit or building for free, with buttons for fast construction and +10000 credits. Campaign and skirmish only. |
-| Fast construction | Bind `FastBuild=` in `KEYBOARD.INI`. Toggles fast construction: everything you build takes one second, still paid for as it builds. Campaign and skirmish only. |
+| Fast construction | Bind `FastBuild=` in `KEYBOARD.INI`. Toggles fast construction: everything you build takes one second (vehicles two seconds), still paid for as it builds. Campaign and skirmish only. |
 | Add money | Bind `AddMoney=` in `KEYBOARD.INI`. Gives you 10000 credits. Campaign and skirmish only. |
 
 Install the same way as an upstream release: copy `Game.exe` into the
