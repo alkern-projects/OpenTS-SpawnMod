@@ -61,6 +61,7 @@
 #include "keyboard.h"
 #include "savestream.h"
 #include "session.h"
+#include "spawn.h"
 #include "surface.h"
 #include "tactical.h"
 #include "video.h"
@@ -397,6 +398,8 @@ void GScreenClass::Render(void)
 	TacticalMap->Render(*CompositeSurface, redraw, DRAW_PASS_FOREGROUND);
 
 	if (Buttons) Buttons->Draw_All(false);
+
+	SpawnPanel.Render();
 
 #ifdef _DEBUG
 	/*

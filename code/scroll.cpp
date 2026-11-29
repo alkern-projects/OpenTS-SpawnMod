@@ -46,6 +46,7 @@
 #include "_tactica.h"
 #include "building.h"
 #include "cell.h"
+#include "conquer.h"
 #include "dbgprint.h"
 #include "goptions.h"
 #include "house.h"
@@ -65,6 +66,7 @@
 #include "special.hh"
 
 #include <algorithm>
+#include <cmath>
 
 
 // for some reason in wave..
@@ -224,6 +226,86 @@ bool ScrollClass::Resolve_Point(Point2D const & point, Cell & cell, Coord & coor
 }
 
 
+/*
+**	When the right button went down, in milliseconds. With the modern mouse scheme a quick
+**	right click is always an order, so a coast scroll drag only starts after a short hold.
+*/
+static ULONGLONG RightPressTime = 0;
+#define	MODERN_DRAG_HOLD_MS	150
+
+
+/// <summary>
+/// Measures how much time passed since the previous call that used this clock, counted in
+/// 60 Hz frames. The input loop runs many times per game frame on a fast computer, so scroll
+/// steps are scaled by real time instead of being applied once per loop. A gap longer than a
+/// tenth of a second means scrolling has just started again and counts as a single frame.
+/// </summary>
+/// <param name="clock">The caller's own clock, holding the time of its previous call.</param>
+/// <returns>Returns the elapsed time in 60 Hz frames.</returns>
+static double Scroll_Frames_Elapsed(LONGLONG & clock)
+{
+	LARGE_INTEGER now;
+	LARGE_INTEGER freq;
+	QueryPerformanceCounter(&now);
+	QueryPerformanceFrequency(&freq);
+
+	double frames = 1.0;
+	if (clock != 0) {
+		frames = double(now.QuadPart - clock) * 60.0 / double(freq.QuadPart);
+		if (frames > 6.0) {
+			frames = 1.0;
+		}
+	}
+	clock = now.QuadPart;
+	return(frames);
+}
+
+
+/// <summary>
+/// Reports whether a plain click on this object would select it.
+/// Cloaked or invisible objects the player does not own, fogged buildings and loaners
+/// cannot be picked by a click.
+/// </summary>
+/// <param name="object">The object under the mouse, or NULL if there is none.</param>
+/// <returns>Returns true if a click would select the object.</returns>
+static bool Can_Click_Select(ObjectClass * object)
+{
+	if (object == NULL || object->Class_Of() == NULL || !object->Class_Of()->IsSelectable) {
+		return(false);
+	}
+
+	TechnoClass const * techno = Dynamic_Cast<TechnoClass const *>((AbstractClass const *)object);
+
+	/*
+	**	Special case check to ignore cloaked object if not owned by the player.
+	*/
+	if (techno != NULL && !techno->IsOwnedByPlayer && ((techno->Cloak == CLOAKED && !Map[techno->Center_Coord()].Is_Sensed(PlayerPtr->HeapID)) || techno->TClass->IsInvisible)) {
+		return(false);
+	}
+
+	if (object->RTTI == RTTI_BUILDING) {
+		BuildingClass * building = (BuildingClass *)object;
+
+		/*
+		**	Special case check to ignore cloaked object if not owned by the player.
+		*/
+		if (!building->IsOwnedByPlayer && (building->TranslucencyLevel == 15 && !Map[building->Center_Coord()].Is_Sensed(PlayerPtr->HeapID))) {
+			return(false);
+		}
+
+		if (building->IsFogged) {
+			return(false);
+		}
+	}
+
+	if (techno != NULL && techno->IsALoaner) {
+		return(false);
+	}
+
+	return(true);
+}
+
+
 /// <summary>
 /// Determines what a left click at this spot would do.
 /// This routine decides both the shape of the mouse cursor and what the click will actually
@@ -252,28 +334,7 @@ ActionType ScrollClass::What_Action(Cell const & cell, ObjectClass * object, boo
 
 	} else {
 
-		bool visible = true;
-		TechnoClass const * techno = Dynamic_Cast<TechnoClass const *>((AbstractClass const *)object);
-
-		/*
-		**	Special case check to ignore cloaked object if not owned by the player.
-		*/
-		if (techno != NULL && !techno->IsOwnedByPlayer && ((techno->Cloak == CLOAKED && !Map[techno->Center_Coord()].Is_Sensed(PlayerPtr->HeapID)) || techno->TClass->IsInvisible)) {
-			visible = false;
-		}
-
-		if (object != NULL && object->RTTI == RTTI_BUILDING) {
-			BuildingClass * building = (BuildingClass *)object;
-
-			/*
-			**	Special case check to ignore cloaked object if not owned by the player.
-			*/
-			if (!building->IsOwnedByPlayer && (building->TranslucencyLevel == 15 && !Map[techno->Center_Coord()].Is_Sensed(PlayerPtr->HeapID))) {
-				visible = false;
-			}
-		}
-
-		if (visible && object != NULL && object->Class_Of() != NULL && object->Class_Of()->IsSelectable && (object->RTTI != RTTI_BUILDING || !((BuildingClass *)object)->IsFogged) && (techno == NULL || !techno->IsALoaner)) {
+		if (Can_Click_Select(object)) {
 			action = ACTION_SELECT;
 		}
 
@@ -501,8 +562,14 @@ void ScrollClass::Scroll_Edge(Point2D const & point)
 					**	If the mouse button is pressed or auto scrolling is active, then scroll
 					**	the map if the delay counter indicates.
 					*/
-					distance = int(_rate[rate] * Rule->ScrollMultiplier);
-					Scroll_Map(facing, distance, true);
+					static LONGLONG edge_clock = 0;
+					static double edge_carry = 0.0;
+					double step = _rate[rate] * Rule->ScrollMultiplier * Scroll_Frames_Elapsed(edge_clock) + edge_carry;
+					distance = int(step);
+					edge_carry = step - distance;
+					if (distance > 0) {
+						Scroll_Map(facing, distance, true);
+					}
 
 					if (Counter == 0 && player_scrolled) {
 						Counter = SCROLL_DELAY;
@@ -647,7 +714,28 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 				point.Y = pts.y - TacticalRect.Y;
 
 				Resolve_Point(point, cell, coord, object, fog, shadow);
-				Map.Mouse_Left_Release(coord, cell, object, What_Action(cell, object, false));
+				ActionType action = What_Action(cell, object, false);
+
+				/*
+				**	Modern mouse: a left click only selects. A click on something selectable
+				**	picks it (Shift still toggles), and a click on empty ground clears the
+				**	selection. Orders are given with the right button instead.
+				*/
+				if (Map.Is_Modern_Mouse_Order_Mode() && !IsRubberBand && action != ACTION_SELECT && action != ACTION_TOGGLE_SELECT) {
+					if (Can_Click_Select(object)) {
+						action = ACTION_SELECT;
+					} else {
+						action = ACTION_NONE;
+						if (!Keyboard->Down(Options.KeySelect1) && !Keyboard->Down(Options.KeySelect2)) {
+							Unselect_All();
+						}
+					}
+				}
+
+				Map.Mouse_Left_Release(coord, cell, object, action);
+				if (AttackMoveMode) {
+					Map.Set_Attack_Move_Mode(false);
+				}
 				IsMouseDown = false;
 				ReleaseCapture();
 			}
@@ -670,7 +758,26 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 
 		case WM_RBUTTONUP:
 			if (IsMouseDown == true) {
-				Map.Mouse_Right_Release(point);
+
+				POINTS pts = MAKEPOINTS(lParam);
+				point.X = pts.x - TacticalRect.X;
+				point.Y = pts.y - TacticalRect.Y;
+
+				/*
+				**	Modern mouse: a right click that was not a coast scroll drag gives the
+				**	selected objects the order under the cursor, the same order a classic
+				**	left click would give. Special modes still cancel on a right click.
+				*/
+				if (!IsDragOperation && !IsRubberBand && Map.Is_Modern_Mouse_Order_Mode()) {
+					if (CurrentObject.Count() && Resolve_Point(point, cell, coord, object, fog, shadow)) {
+						ActionType action = What_Action(cell, object, false);
+						if (action != ACTION_NONE && action != ACTION_SELECT && action != ACTION_TOGGLE_SELECT) {
+							Map.Mouse_Left_Release(coord, cell, object, action);
+						}
+					}
+				} else {
+					Map.Mouse_Right_Release(point);
+				}
 				BASECLASS::Abort_Drag_Select();
 				IsMouseDown = false;
 				ReleaseCapture();
@@ -706,8 +813,9 @@ void ScrollClass::Scroll_Coast(Point2D const & point)
 	}
 
 	if (!IsDragOperation) {
-		if (abs(point.X - RightPressPoint.X) > GetSystemMetrics(SM_CXDRAG) * 2
-		||	abs(point.Y - RightPressPoint.Y) > GetSystemMetrics(SM_CYDRAG) * 2) {
+		bool held = !Map.Is_Modern_Mouse_Order_Mode() || GetTickCount64() - RightPressTime >= MODERN_DRAG_HOLD_MS;
+		if (held && (abs(point.X - RightPressPoint.X) > GetSystemMetrics(SM_CXDRAG) * 2
+		||	abs(point.Y - RightPressPoint.Y) > GetSystemMetrics(SM_CYDRAG) * 2)) {
 			IsDragOperation = true;
 		}
 	}
@@ -753,9 +861,19 @@ void ScrollClass::Scroll_Coast(Point2D const & point)
 			switch (Options.Get_Scroll_Method()) {
 
 				case 0:
-					distx = abs(int((double)posx * (1.0 / (double)(Options.ScrollRate + 1))));
-					disty = abs(int((double)posy * (1.0 / (double)(Options.ScrollRate + 1))));
+				{
+					static LONGLONG coast_clock = 0;
+					static double carryx = 0.0;
+					static double carryy = 0.0;
+					double frames = Scroll_Frames_Elapsed(coast_clock);
+					double stepx = fabs((double)posx * (1.0 / (double)(Options.ScrollRate + 1))) * frames + carryx;
+					double stepy = fabs((double)posy * (1.0 / (double)(Options.ScrollRate + 1))) * frames + carryy;
+					distx = int(stepx);
+					disty = int(stepy);
+					carryx = stepx - distx;
+					carryy = stepy - disty;
 					break;
+				}
 
 				case 1:
 					distx = abs(int((double)posx * (12.0 / (double)(Options.ScrollRate + 1))));
@@ -856,6 +974,7 @@ void ScrollClass::Mouse_Right_Press(Point2D const & point)
 	if (!IgnoreInput) {
 		BASECLASS::Mouse_Right_Press(point);
 		RightPressPoint = point;
+		RightPressTime = GetTickCount64();
 		IsDragOperation = false;
 		Show_Mouse();
 	}

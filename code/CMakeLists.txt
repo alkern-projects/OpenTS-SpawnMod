@@ -378,3 +378,6 @@ set(NATVIS_FILE "${CMAKE_CURRENT_SOURCE_DIR}/sun.natvis")
 source_group("Natvis Files" FILES ${NATVIS_FILE})
 target_sources(OpenTS PRIVATE ${NATVIS_FILE})
 target_link_options(OpenTS PRIVATE "/NATVIS:${NATVIS_FILE}")
+
+# combuf.cpp is Windows-1252; read and emit it as such even when the system code page is UTF-8.
+set_source_files_properties(combuf.cpp PROPERTIES COMPILE_OPTIONS "/source-charset:windows-1252;/execution-charset:windows-1252")

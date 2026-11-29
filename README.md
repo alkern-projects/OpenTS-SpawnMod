@@ -9,6 +9,23 @@
   <a href="https://www.patreon.com/c/ZivDero"><img src="https://img.shields.io/badge/Patreon-ZivDero-F96854?logo=patreon&logoColor=white" alt="Patreon"></a>
 </p>
 
+# OpenTS — Alkern fork
+
+This fork adds modern RTS controls and a few quality-of-life features on top of
+OpenTS 0.1.0. Everything else is upstream OpenTS.
+
+| Feature | How to use |
+| --- | --- |
+| Modern mouse | Set `ModernMouse=yes` in the `[Options]` section of `SUN.INI`. Left click selects, right click gives orders, holding the right button and dragging scrolls. Placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. |
+| Attack move | Bind `AttackMove=` in the `[Hotkey]` section of `KEYBOARD.INI` (for example `AttackMove=65` for A). Press it, then left click a destination: the selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Also works on the radar. |
+| Time-based scrolling | Edge and drag scrolling move at the same speed on every computer, instead of speeding up with the frame rate. The Scroll Rate slider works as intended again. |
+| Spawn panel | Bind `SpawnPanel=` in `KEYBOARD.INI`. Opens a cheat panel to place any unit or building for free. Campaign and skirmish only. |
+
+Install the same way as an upstream release: copy `Game.exe` into the
+Tiberian Sun folder. Back up the original `Game.exe` first.
+
+---
+
 # OpenTS
 
 OpenTS is a community-led, open-source reconstruction of *Command & Conquer:
@@ -131,3 +148,9 @@ GPL Section 7 terms in [LICENSE.md](LICENSE.md).
 
 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) thanks the people, projects, and
 communities whose work made OpenTS possible.
+
+## Support
+
+If you enjoy this fork, you can support my work on Ko-fi:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/alkern)

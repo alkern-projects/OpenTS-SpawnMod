@@ -189,6 +189,19 @@ class DisplayClass: public MapClass
 		*/
 		void Compute_Start_Pos(void);
 
+		/*
+		**	True when the modern mouse scheme is on and no special mode (placement, repair,
+		**	sell, power, waypoint or super weapon targeting) has taken over the clicks.
+		**	Then a left click only selects and a right click gives the order.
+		*/
+		bool Is_Modern_Mouse_Order_Mode(void) const;
+
+		/*
+		**	Attack move: the next left click sends the selected objects to Guard Area at the
+		**	clicked spot, exactly as a Ctrl+Alt click would. A right click cancels it.
+		*/
+		void Set_Attack_Move_Mode(bool on);
+
 	protected:
 		virtual void Mouse_Right_Press(Point2D const & point = Point2D());
 		virtual void Mouse_Left_Press(Point2D const & point);
@@ -317,3 +330,11 @@ class DisplayClass: public MapClass
 		bool Good_Reinforcement_Cell(Cell const & outcell, Cell const & incell, SpeedType loco, int zone, MZoneType mzone) const;
 
 };
+
+
+/*
+**	True while the player has pressed the attack move key and the next click picks the
+**	destination. While it is set, the selected objects act as if Ctrl+Alt were held.
+**	It is input state only and is never saved.
+*/
+extern bool AttackMoveMode;

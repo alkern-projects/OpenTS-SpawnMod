@@ -576,12 +576,22 @@ int RadarClass::RTacticalClass::Action(unsigned flags, KeyNumType & key)
 				case ACTION_CAPTURE:
 				case ACTION_SABOTAGE:
 				case ACTION_HARVEST:
+				case ACTION_GUARD_AREA:
 					break;
 
 				default:
 					action = ACTION_NONE;
 					object = NULL;
 					break;
+			}
+
+			/*
+			**	Modern mouse: a left click on the radar only moves the view. Orders are
+			**	given with a right click instead.
+			*/
+			if (action != ACTION_NONE && Map.Is_Modern_Mouse_Order_Mode() && (flags & (LEFTPRESS|LEFTRELEASE))) {
+				action = ACTION_NONE;
+				object = NULL;
 			}
 		}
 
@@ -602,10 +612,17 @@ int RadarClass::RTacticalClass::Action(unsigned flags, KeyNumType & key)
 				*/
 				if (flags & LEFTRELEASE && !drag_select_aborted) {
 					Map.Mouse_Left_Release(Coord(cell), cell, object, action, true);
+					if (AttackMoveMode) {
+						Map.Set_Attack_Move_Mode(false);
+					}
 				}
 
 			if (flags & RIGHTRELEASE) {
-				Map.Mouse_Right_Release(Point2D(0,0));
+				if (Map.Is_Modern_Mouse_Order_Mode()) {
+					Map.Mouse_Left_Release(Coord(cell), cell, object, action, true);
+				} else {
+					Map.Mouse_Right_Release(Point2D(0,0));
+				}
 			}
 
 		} else {

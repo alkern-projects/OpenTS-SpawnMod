@@ -155,6 +155,7 @@
 #include "side.h"
 #include "skirmish.h"
 #include "smudtype.h"
+#include "spawn.h"
 #include "stimer.h"
 #include "tactical.h"
 #include "tag.h"
@@ -3711,6 +3712,38 @@ class StopCommandClass : public CommandClass
 };
 
 
+class AttackMoveCommandClass : public CommandClass
+{
+	public:
+		virtual char const * Get_Unique_Name(void) const {
+			return("AttackMove");
+		}
+		virtual char const * Get_Display_Name(void) const {
+			return("Attack Move");
+		}
+		virtual char const * Get_Category(void) const {
+			return(Fetch_String((TXT_CONTROL)));
+		}
+		virtual char const * Get_Description(void) const {
+			return("The next left click sends the selected units to guard the clicked area, attacking enemies they meet. Right click cancels.");
+		}
+
+		virtual void Execute(void) const {
+			if (Map.PendingObjectPtr != NULL || Map.IsRepairMode || Map.IsSellMode || Map.IsPowerMode || Map.IsWaypointMode || Map.IsTargettingMode != SUPER_NONE) {
+				return;
+			}
+
+			for (int index = 0; index < CurrentObject.Count(); index++) {
+				ObjectClass const * obj = CurrentObject[index];
+				if (obj != NULL && obj->Can_Player_Move()) {
+					Map.Set_Attack_Move_Mode(true);
+					return;
+				}
+			}
+		}
+};
+
+
 class DeployCommandClass : public CommandClass
 {
 	public:
@@ -4889,6 +4922,28 @@ class SelectSameTypeCommandClass : public CommandClass
 };
 
 
+class SpawnPanelCommandClass : public CommandClass
+{
+	public:
+		virtual char const * Get_Unique_Name(void) const {
+			return("SpawnPanel");
+		}
+		virtual char const * Get_Display_Name(void) const {
+			return("Spawn Panel");
+		}
+		virtual char const * Get_Category(void) const {
+			return(Fetch_String((TXT_INTERFACE)));
+		}
+		virtual char const * Get_Description(void) const {
+			return("Opens or closes the spawn panel. Pick a unit or building, then left click the map to place it for free. Right click stops. Campaign and skirmish only.");
+		}
+
+		virtual void Execute(void) const {
+			SpawnPanel.Toggle();
+		}
+};
+
+
 class ManualPlaceCommandClass : public CommandClass
 {
 	public:
@@ -5032,6 +5087,7 @@ static void Init_Commands(void)
 	AllCommands.Add(new ScatterCommandClass);
 	AllCommands.Add(new GuardCommandClass);
 	AllCommands.Add(new StopCommandClass);
+	AllCommands.Add(new AttackMoveCommandClass);
 	AllCommands.Add(new DeployCommandClass);
 
 	AllCommands.Add(new PrevObjectCommandClass);
@@ -5089,6 +5145,8 @@ static void Init_Commands(void)
 	AllCommands.Add(new SelectSameTypeCommandClass);
 
 	AllCommands.Add(new ManualPlaceCommandClass);
+
+	AllCommands.Add(new SpawnPanelCommandClass);
 
 	const CommandClass * delwpcmd = new DeleteWaypointCommandClass;
 	AllCommands.Add(delwpcmd);

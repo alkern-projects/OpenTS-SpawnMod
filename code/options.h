@@ -121,6 +121,12 @@ class OptionsClass {
 		bool ToolTips;
 
 		/*
+		 * If the modern mouse scheme is on, a left click only selects and a right click
+		 * gives the order. Otherwise the classic Tiberian Sun scheme is used.
+		 */
+		bool IsModernMouse;
+
+		/*
 		 * These are the dimensions of the game screen, expressed in pixels. The tactical
 		 * view, the sidebar and the tabs are all laid out against them.
 		 */

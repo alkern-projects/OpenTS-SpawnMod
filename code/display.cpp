@@ -1813,7 +1813,9 @@ void DisplayClass::Mouse_Right_Press(Point2D const & point)
 /// </summary>
 void DisplayClass::Mouse_Right_Release(Point2D const & point)
 {
-	if (PendingObjectPtr && PendingObjectPtr->Is_Techno()) {
+	if (AttackMoveMode) {
+		AttackMoveMode = false;
+	} else if (PendingObjectPtr && PendingObjectPtr->Is_Techno()) {
 		//PendingObjectPtr->Transmit_Message(RADIO_OVER_OUT);
 		PendingObjectPtr = NULL;
 		PendingObject = NULL;
@@ -1845,6 +1847,38 @@ void DisplayClass::Mouse_Right_Release(Point2D const & point)
 
 	// If it breaks... call 228.
 	Set_Default_Mouse(MOUSE_NORMAL, Map.IsSmall);
+}
+
+
+/// <summary>
+/// Reports whether clicks follow the modern mouse scheme right now.
+/// The modern scheme only applies while no special mode is active. Building placement,
+/// repair, sell, power, waypoint and super weapon targeting keep the classic behavior:
+/// a left click confirms and a right click cancels.
+/// </summary>
+bool AttackMoveMode = false;
+
+
+/// <summary>
+/// Turns attack move mode on or off and refreshes the mouse cursor.
+/// </summary>
+void DisplayClass::Set_Attack_Move_Mode(bool on)
+{
+	AttackMoveMode = on;
+	Set_Default_Mouse(MOUSE_NORMAL, Map.IsSmall);
+}
+
+
+bool DisplayClass::Is_Modern_Mouse_Order_Mode(void) const
+{
+	return(Options.IsModernMouse
+		&& !AttackMoveMode
+		&& PendingObjectPtr == NULL
+		&& !IsRepairMode
+		&& !IsSellMode
+		&& !IsPowerMode
+		&& !IsWaypointMode
+		&& IsTargettingMode == SUPER_NONE);
 }
 
 
@@ -2492,7 +2526,7 @@ void Bandbox_Selection_Callback(ObjectClass *object)
  *=============================================================================================*/
 void DisplayClass::Mouse_Left_Press(Point2D const & point)
 {
-	if (!IsRepairMode && !IsPowerMode && !IsSellMode && IsTargettingMode == SUPER_NONE && !PendingObject) {
+	if (!IsRepairMode && !IsPowerMode && !IsSellMode && IsTargettingMode == SUPER_NONE && !PendingObject && !AttackMoveMode) {
 		IsTentative = true;
 		BandX = point.X;
 		BandY = point.Y;
