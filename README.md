@@ -8,7 +8,7 @@ OpenTS SpawnMod is a modified version of [OpenTS](https://github.com/OpenTS-Deve
 the open-source rebuild of the Tiberian Sun engine. It adds a spawn panel and
 single-player cheats (fast build, money, god mode, reveal map and more), plus modern
 RTS controls, attack move, queued orders and frame-rate independent scrolling.
-Everything else is upstream OpenTS 0.1.0.
+Everything else is upstream OpenTS (0.2.0 development, after rc1).
 
 ![Gameplay](screenshots/gameplay.jpg)
 
@@ -77,7 +77,8 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 2. Open the game folder. On Steam: right click the game → **Manage → Browse local files**.
 3. Back up `Game.exe` and `Language.dll` (copy them into a folder such as `backup`).
 4. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
-   and extract everything into the game folder, replacing the files when asked.
+   and extract everything into the game folder (`Game.exe`, `Language.dll` and the `ui`
+   folder), replacing the files when asked.
 5. Open `KEYBOARD.INI` in the game folder and add the keys under `[Hotkey]`:
 
    ```ini
@@ -98,7 +99,8 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 mod; extract the zip again to reinstall.
 
 Saves and multiplayer follow the same rules as upstream OpenTS: play only with
-others running the same build.
+others running the same build. Saves made with the earlier build based on OpenTS 0.1
+may not load.
 
 ## Testing and feedback
 
