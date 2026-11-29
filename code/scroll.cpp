@@ -236,6 +236,49 @@ static ULONGLONG RightPressTime = 0;
 #define	MODERN_DRAG_HOLD_MS	150
 
 
+/*
+**	Double click: the type clicked on, and when, so a second click on the same type soon
+**	after selects every unit of that type in view.
+*/
+static TechnoTypeClass const * DoubleClickType = NULL;
+static ULONGLONG DoubleClickTime = 0;
+
+
+/// <summary>
+/// Adds an object to the selection if it is one of the player's objects of the double
+/// clicked type. Handed to Select_These for the sweep over the tactical view.
+/// </summary>
+static void Double_Click_Select(ObjectClass * object)
+{
+	if (object != NULL && object->Is_Techno() && object->IsDown && !object->IsSelected && object->TClass == DoubleClickType && ((TechnoClass *)object)->House->Is_Player_Control()) {
+		object->Select();
+	}
+}
+
+
+/// <summary>
+/// Called after a left click selected an object. A second click on the same type within
+/// the Windows double click time selects all of the player's objects of that type in view.
+/// </summary>
+static void Check_Double_Click(ObjectClass * object)
+{
+	if (object == NULL || !object->Is_Techno() || !((TechnoClass *)object)->House->Is_Player_Control()) {
+		DoubleClickType = NULL;
+		return;
+	}
+
+	ULONGLONG now = GetTickCount64();
+	if (object->TClass == DoubleClickType && now - DoubleClickTime <= GetDoubleClickTime()) {
+		TacticalMap->Select_These(TacticalRect, Double_Click_Select);
+		DoubleClickType = NULL;
+		return;
+	}
+
+	DoubleClickType = object->TClass;
+	DoubleClickTime = now;
+}
+
+
 /// <summary>
 /// Measures how much time passed since the previous call that used this clock, counted in
 /// 60 Hz frames. The input loop runs many times per game frame on a fast computer, so scroll
@@ -692,6 +735,11 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 
 	switch (message) {
 
+		/*
+		**	Windows reports the second press of a quick double click as a double click
+		**	message instead of a press. Treat it as a press, or that click is lost.
+		*/
+		case WM_LBUTTONDBLCLK:
 		case WM_LBUTTONDOWN:
 			if (IsMouseDown == false) {
 
@@ -763,11 +811,15 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 				if (AttackMoveMode) {
 					Map.Set_Attack_Move_Mode(false);
 				}
+				if (action == ACTION_SELECT) {
+					Check_Double_Click(object);
+				}
 				IsMouseDown = false;
 				ReleaseCapture();
 			}
 			break;
 
+		case WM_RBUTTONDBLCLK:
 		case WM_RBUTTONDOWN:
 			if (IsMouseDown == false) {
 

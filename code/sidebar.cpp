@@ -96,6 +96,7 @@
 #include "factory.h"
 #include "font.h"
 #include "globals.h"
+#include "_keyboar.h"
 #include "goptions.h"
 #include "house.h"
 #include "incdec.h"
@@ -2309,7 +2310,15 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 						produce = true;
 					}
 					if (produce) {
-						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, Strip->Buildables[index].BuildableType, Strip->Buildables[index].BuildableID));
+						/*
+						**	Holding Shift orders five at once. Buildings cannot be queued, so they
+						**	are always ordered one at a time.
+						*/
+						bool batch = otype != RTTI_BUILDINGTYPE && (Keyboard->Down(Options.KeySelect1) || Keyboard->Down(Options.KeySelect2));
+						int count = batch ? 5 : 1;
+						for (int n = 0; n < count; n++) {
+							OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, Strip->Buildables[index].BuildableType, Strip->Buildables[index].BuildableID));
+						}
 					}
 				}
 			}

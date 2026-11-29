@@ -21,6 +21,8 @@ Everything else is upstream OpenTS 0.1.0.
 | **Modern mouse** | Left click selects, right click gives orders, hold the right button and drag to scroll. A quick right click is always an order. Building placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. Turn it on or off in **Options → Game Controls → Modern Mouse**. |
 | **Attack move** | Press A, then left click a destination. The units head for it, stop to fight enemies that come within weapon range, then carry on. Right click cancels. Works on the radar too. In multiplayer it falls back to a guard-area order. |
 | **Queued orders** | Hold **Shift** (or Q) while giving move orders to queue destinations; the units visit them in turn. Shift also queues attack move destinations. |
+| **Double-click select** | Double-click one of your units to select every unit of that type on screen. |
+| **Batch production** | Shift-click a unit in the sidebar to queue five at once. The production queue holds up to 99 units instead of 5. |
 | **Frame-rate independent scrolling** | Edge and drag scrolling run at the same speed on every computer instead of speeding up with the frame rate, so the Scroll Rate slider works again on fast PCs. |
 
 ![Attack move: Mammoth Mk IIs firing on Nod Titans while moving to their destination](screenshots/attack-move.jpg)
@@ -58,6 +60,8 @@ only, so they are disabled in multiplayer.
 | A | Attack move | `AttackMove=65` |
 | S | Stop | `StopObject=83` |
 | Shift / Q (hold) | Queue orders | built in |
+| Double-click unit | Select all of that type on screen | built in |
+| Shift + sidebar click | Queue five units | built in |
 | F5 | Spawn panel | `SpawnPanel=116` |
 | F6 | Fast construction on/off | `FastBuild=117` |
 | F7 | +10000 credits | `AddMoney=118` |

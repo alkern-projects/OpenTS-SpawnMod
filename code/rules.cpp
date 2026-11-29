@@ -365,7 +365,7 @@ RulesClass::RulesClass(void) :
 	VeinholeShrinkRate(100),
 	VeinAttack(NULL),
 	VeinDamage(2),
-	MaximumQueuedObjects(5),
+	MaximumQueuedObjects(99),
 	AircraftFogReveal(6),
 	WoodCrateImg(NULL),
 	CrateImg(NULL),
