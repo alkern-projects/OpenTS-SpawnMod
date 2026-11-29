@@ -5,8 +5,9 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE.md)
 
 OpenTS SpawnMod is a modified version of [OpenTS](https://github.com/OpenTS-Developers/OpenTS),
-the open-source rebuild of the Tiberian Sun engine. It adds modern RTS controls,
-attack move, frame-rate independent scrolling and a set of single-player cheats.
+the open-source rebuild of the Tiberian Sun engine. It adds a spawn panel and
+single-player cheats (fast construction, free money), plus modern RTS controls,
+attack move and frame-rate independent scrolling.
 Everything else is upstream OpenTS 0.1.0.
 
 ![Gameplay](screenshots/gameplay.jpg)
