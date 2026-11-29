@@ -29,7 +29,7 @@ Everything else is upstream OpenTS 0.1.0.
 
 | Cheat | Description |
 | --- | --- |
-| **Spawn panel** | Pick any infantry, vehicle, aircraft or building and click the map to place it for free, for any owner. Includes buttons for the cheats below. |
+| **Spawn panel** | Pick any infantry, vehicle, aircraft or building and click the map to place it for free, for any owner. Filter by faction (All, GDI, Nod, Other). Includes buttons for the cheats below. |
 | **Fast construction** | Everything you build takes one second. Each step is still paid for, and queued units wait for a free factory instead of being cancelled. |
 | **Add money** | Gives you 10000 credits. |
 

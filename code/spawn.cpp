@@ -70,7 +70,8 @@ constexpr int PER_PAGE = COLUMNS * ROWS;
 constexpr int PANEL_W = PAD * 2 + COLUMNS * CAMEO_W + (COLUMNS - 1) * GAP;
 constexpr int HEADER_Y = PAD;
 constexpr int TABS_Y = HEADER_Y + BAR_H + GAP;
-constexpr int GRID_Y = TABS_Y + BAR_H + GAP;
+constexpr int FACTION_Y = TABS_Y + BAR_H + GAP;
+constexpr int GRID_Y = FACTION_Y + BAR_H + GAP;
 constexpr int FOOTER_Y = GRID_Y + ROWS * CAMEO_H + (ROWS - 1) * GAP + GAP;
 constexpr int CHEATS_Y = FOOTER_Y + BAR_H + GAP;
 constexpr int PANEL_H = CHEATS_Y + BAR_H + PAD;
@@ -87,6 +88,16 @@ constexpr int PAGE_W = 20;
 constexpr int QUANTITIES[] = {1, 5, 10};
 
 char const * const TAB_NAMES[] = {"Infantry", "Vehicles", "Aircraft", "Buildings"};
+char const * const FACTION_NAMES[] = {"All", "GDI", "Nod", "Other"};
+
+/*
+**	The ownable bit of a house type, or zero when the scenario has no such house type.
+*/
+int House_Bit(char const * name)
+{
+	HousesType house = HouseTypeClass::From_Name(name);
+	return((house >= 0 && house < 31) ? (1 << house) : 0);
+}
 
 int Pixel(int r, int g, int b)
 {
@@ -105,6 +116,7 @@ SpawnPanelClass::SpawnPanelClass(void) :
 	GadgetClass(0, 0, 1, 1, LEFTPRESS|LEFTHELD|LEFTRELEASE|LEFTUP|RIGHTPRESS|RIGHTHELD|RIGHTRELEASE|RIGHTUP),
 	PanelRect(0, 0, PANEL_W, PANEL_H),
 	Tab(TAB_INFANTRY),
+	Faction(FACTION_ALL),
 	Page(0),
 	OwnerIndex(-1),
 	Quantity(0),
@@ -217,8 +229,23 @@ void SpawnPanelClass::Build_List(void)
 {
 	List.clear();
 
-	auto wanted = [](TechnoTypeClass const * type) {
-		return(type != NULL && type->Level >= 0 && type->Level <= 10);
+	/*
+	**	The faction filter uses the Owner= list of each type: a type both sides can build
+	**	shows under GDI and under Nod, and one neither side owns falls under Other.
+	*/
+	int gdi = House_Bit("GDI");
+	int nod = House_Bit("Nod");
+	FactionType faction = Faction;
+
+	auto wanted = [gdi, nod, faction](TechnoTypeClass const * type) {
+		if (type == NULL || type->Level < 0 || type->Level > 10) return(false);
+		int own = type->Get_Ownable();
+		switch (faction) {
+			case FACTION_GDI:	return((own & gdi) != 0);
+			case FACTION_NOD:	return((own & nod) != 0);
+			case FACTION_OTHER:	return((own & (gdi | nod)) == 0);
+			default:			return(true);
+		}
 	};
 
 	switch (Tab) {
@@ -547,6 +574,17 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 			return(true);
 		}
 
+		if (rel.Y >= FACTION_Y && rel.Y < FACTION_Y + BAR_H) {
+			int facw = (PANEL_W - PAD * 2) / FACTION_COUNT;
+			int faction = std::clamp((rel.X - PAD) / facw, 0, FACTION_COUNT - 1);
+			if (faction != Faction) {
+				Faction = (FactionType)faction;
+				Page = 0;
+				Build_List();
+			}
+			return(true);
+		}
+
 		if (rel.Y >= FOOTER_Y && rel.Y < FOOTER_Y + BAR_H) {
 			if (rel.X < PAD + PAGE_W) {
 				Page = (Page + Page_Count() - 1) % Page_Count();
@@ -663,6 +701,17 @@ void SpawnPanelClass::Render(void)
 		surface.Fill_Rect(tabrect, tab == Tab ? barhot : bar);
 		surface.Draw_Rect(tabrect, border);
 		Fancy_Text_Print(TAB_NAMES[tab], surface, tabrect, Point2D((tabw - GAP) / 2, 2), tab == Tab ? gold : grey, TBLACK, ctext);
+	}
+
+	/*
+	**	Faction filter.
+	*/
+	int facw = (PANEL_W - PAD * 2) / FACTION_COUNT;
+	for (int faction = 0; faction < FACTION_COUNT; faction++) {
+		Rect facrect = local(PAD + faction * facw, FACTION_Y, facw - GAP, BAR_H);
+		surface.Fill_Rect(facrect, faction == Faction ? barhot : bar);
+		surface.Draw_Rect(facrect, border);
+		Fancy_Text_Print(FACTION_NAMES[faction], surface, facrect, Point2D((facw - GAP) / 2, 2), faction == Faction ? gold : grey, TBLACK, ctext);
 	}
 
 	/*

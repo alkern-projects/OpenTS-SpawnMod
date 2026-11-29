@@ -57,6 +57,14 @@ class SpawnPanelClass : public GadgetClass
 			TAB_COUNT
 		};
 
+		enum FactionType {
+			FACTION_ALL,
+			FACTION_GDI,
+			FACTION_NOD,
+			FACTION_OTHER,
+			FACTION_COUNT
+		};
+
 		void Layout(void);
 		void Build_List(void);
 		void Arm(TechnoTypeClass const * type);
@@ -71,6 +79,7 @@ class SpawnPanelClass : public GadgetClass
 
 		Rect PanelRect;
 		TabType Tab;
+		FactionType Faction;
 		int Page;
 		int OwnerIndex;
 		int Quantity;
