@@ -207,6 +207,21 @@ void FactoryClass::AI(void)
 			state.Stage = std::min(state.Stage + double(elapsed) * STEP_COUNT / duration, (double)STEP_COUNT);
 
 			while (Fetch_Stage() < (int)state.Stage) {
+
+				/*
+				**	A unit or aircraft can only leave a factory that is not already letting
+				**	another one out; otherwise the game abandons it and refunds the money.
+				**	Hold the last step until the factory is free, so queued units wait their
+				**	turn instead of being cancelled.
+				*/
+				if (Fetch_Stage() == STEP_COUNT - 1 && Object != NULL && Object->RTTI != RTTI_BUILDING) {
+					BuildingClass * builder = Object->Who_Can_Build_Me(false, true);
+					if (builder != NULL && (builder->Mission == MISSION_UNLOAD || builder->In_Radio_Contact())) {
+						state.Stage = Fetch_Stage();
+						break;
+					}
+				}
+
 				int cost = std::min(Cost_Per_Tick(), Balance);
 				if (cost > House->Available_Money()) {
 					state.Stage = Fetch_Stage();
