@@ -21,6 +21,9 @@ Everything else is upstream OpenTS 0.1.0.
 | **Attack move** | Press the hotkey, then left click a destination. The selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Works on the radar too. |
 | **Frame-rate independent scrolling** | Edge and drag scrolling run at the same speed on every computer instead of speeding up with the frame rate, so the Scroll Rate slider works again on fast PCs. |
 
+![Attack move: five Mammoth Mk IIs ordered across the map with the A key](plus/attack-move.jpg)
+<p align="center"><i>Attack move: press A, then click the destination.</i></p>
+
 ### Cheats (campaign and skirmish only)
 
 | Cheat | Description |
@@ -30,6 +33,12 @@ Everything else is upstream OpenTS 0.1.0.
 | **Add money** | Gives you 10000 credits. |
 
 Cheats change the game on your machine only, so they are disabled in multiplayer.
+
+![Spawn panel on the Vehicles tab with Fast Build on](plus/spawn-panel.jpg)
+<p align="center"><i>Spawn panel (F5): pick a unit, choose owner and quantity, click the map.</i></p>
+
+![Spawn panel on the Buildings tab](plus/spawn-buildings.jpg)
+<p align="center"><i>Every building is available too, with Fast Build and +10000 Credits buttons at the bottom.</i></p>
 
 ## Default keys
 
