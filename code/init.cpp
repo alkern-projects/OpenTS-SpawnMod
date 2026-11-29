@@ -4966,7 +4966,7 @@ class FastBuildCommandClass : public CommandClass
 			return(Fetch_String((TXT_INTERFACE)));
 		}
 		virtual char const * Get_Description(void) const {
-			return("Turns fast construction on or off. Everything you build takes one second (vehicles two), still paid for as it builds. Campaign and skirmish only.");
+			return("Turns fast construction on or off. Everything you build takes one second, still paid for as it builds. Campaign and skirmish only.");
 		}
 
 		virtual void Execute(void) const {
@@ -4974,7 +4974,7 @@ class FastBuildCommandClass : public CommandClass
 				return;
 			}
 			CheatFastBuild = !CheatFastBuild;
-			Cheat_Message(CheatFastBuild ? "Fast construction ON (1s, vehicles 2s)" : "Fast construction OFF");
+			Cheat_Message(CheatFastBuild ? "Fast construction ON (1 sec)" : "Fast construction OFF");
 		}
 };
 

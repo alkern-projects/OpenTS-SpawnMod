@@ -1,3 +1,102 @@
+# OpenTS Plus
+
+[![Release](https://img.shields.io/github/v/release/alkern-projects/OpenTS-Plus?include_prereleases&label=release)](https://github.com/alkern-projects/OpenTS-Plus/releases)
+[![Downloads](https://img.shields.io/github/downloads/alkern-projects/OpenTS-Plus/total?label=downloads)](https://github.com/alkern-projects/OpenTS-Plus/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE.md)
+
+OpenTS Plus is a modified version of [OpenTS](https://github.com/OpenTS-Developers/OpenTS),
+the open-source rebuild of the Tiberian Sun engine. It adds modern RTS controls,
+attack move, frame-rate independent scrolling and a set of single-player cheats.
+Everything else is upstream OpenTS 0.1.0.
+
+![Gameplay](plus/gameplay.jpg)
+
+## Features
+
+### Controls
+
+| Feature | Description |
+| --- | --- |
+| **Modern mouse** | Left click selects, right click gives orders, hold the right button and drag to scroll. A quick right click is always an order. Building placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. Turn it off with `ModernMouse=no`. |
+| **Attack move** | Press the hotkey, then left click a destination. The selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Works on the radar too. |
+| **Frame-rate independent scrolling** | Edge and drag scrolling run at the same speed on every computer instead of speeding up with the frame rate, so the Scroll Rate slider works again on fast PCs. |
+
+### Cheats (campaign and skirmish only)
+
+| Cheat | Description |
+| --- | --- |
+| **Spawn panel** | Pick any infantry, vehicle, aircraft or building and click the map to place it for free, for any owner. Includes buttons for the cheats below. |
+| **Fast construction** | Everything you build takes one second. Each step is still paid for, and queued units wait for a free factory instead of being cancelled. |
+| **Add money** | Gives you 10000 credits. |
+
+Cheats change the game on your machine only, so they are disabled in multiplayer.
+
+## Default keys
+
+| Key | Action | `KEYBOARD.INI` entry |
+| --- | --- | --- |
+| A | Attack move | `AttackMove=65` |
+| S | Stop | `StopObject=83` |
+| F5 | Spawn panel | `SpawnPanel=116` |
+| F6 | Fast construction on/off | `FastBuild=117` |
+| F7 | +10000 credits | `AddMoney=118` |
+
+The new commands appear in **Options → Keyboard** under *Interface* and *Control*,
+where they can be rebound. If your `KEYBOARD.INI` already binds A to
+`ToggleAlliance`, set `ToggleAlliance=0` to free it.
+
+## Installation
+
+1. Install Tiberian Sun from Command & Conquer The Ultimate Collection on Steam or the EA App.
+2. Back up the `Game.exe` in the Tiberian Sun folder.
+3. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-Plus/releases)
+   and extract it into the Tiberian Sun folder.
+4. Turn on the modern mouse in `SUN.INI` and add the keys to `KEYBOARD.INI`:
+
+```ini
+; SUN.INI
+[Options]
+ModernMouse=yes
+
+; KEYBOARD.INI
+[Hotkey]
+AttackMove=65
+SpawnPanel=116
+FastBuild=117
+AddMoney=118
+```
+
+Steam's *Verify integrity of game files* restores the original `Game.exe`;
+extract the zip again afterwards. Saves and multiplayer follow the same rules as
+upstream OpenTS: play only with others running the same build.
+
+## Building
+
+Same as upstream ([docs/BUILDING.md](docs/BUILDING.md)): Visual Studio 2022 with
+the C++ workload, ATL/MFC and CMake.
+
+```powershell
+git clone --recurse-submodules https://github.com/alkern-projects/OpenTS-Plus
+cd OpenTS-Plus
+cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
+cmake --build build --config Release --target OpenTS
+```
+
+The output is `build/bin/Release/Game.exe`.
+
+## Credits and license
+
+OpenTS Plus is built on [OpenTS](https://github.com/OpenTS-Developers/OpenTS) by
+the OpenTS contributors and is licensed under the GNU General Public License,
+version 3 or later, with the additional terms in [LICENSE.md](LICENSE.md). It is
+not affiliated with or endorsed by the OpenTS project or Electronic Arts. Game
+assets are not included; you need your own copy of Tiberian Sun.
+
+---
+
+<details>
+<summary><b>Upstream OpenTS README</b></summary>
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/OpenTS-Developers/.github/main/assets/opents-logo.png" alt="OpenTS" width="512">
 </p>
@@ -8,25 +107,6 @@
   <a href="https://opents-developers.github.io/OpenTS/"><img src="https://github.com/OpenTS-Developers/OpenTS/actions/workflows/manual-pages.yml/badge.svg" alt="Manual"></a>
   <a href="https://www.patreon.com/c/ZivDero"><img src="https://img.shields.io/badge/Patreon-ZivDero-F96854?logo=patreon&logoColor=white" alt="Patreon"></a>
 </p>
-
-# OpenTS Plus
-
-OpenTS Plus is a modified version of OpenTS. It adds modern RTS controls and a few quality-of-life features on top of
-OpenTS 0.1.0. Everything else is upstream OpenTS.
-
-| Feature | How to use |
-| --- | --- |
-| Modern mouse | Set `ModernMouse=yes` in the `[Options]` section of `SUN.INI`. Left click selects, right click gives orders, holding the right button and dragging scrolls. Placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. |
-| Attack move | Bind `AttackMove=` in the `[Hotkey]` section of `KEYBOARD.INI` (for example `AttackMove=65` for A). Press it, then left click a destination: the selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Also works on the radar. |
-| Time-based scrolling | Edge and drag scrolling move at the same speed on every computer, instead of speeding up with the frame rate. The Scroll Rate slider works as intended again. |
-| Spawn panel | Bind `SpawnPanel=` in `KEYBOARD.INI`. Opens a cheat panel to place any unit or building for free, with buttons for fast construction and +10000 credits. Campaign and skirmish only. |
-| Fast construction | Bind `FastBuild=` in `KEYBOARD.INI`. Toggles fast construction: everything you build takes one second (vehicles two seconds), still paid for as it builds. Campaign and skirmish only. |
-| Add money | Bind `AddMoney=` in `KEYBOARD.INI`. Gives you 10000 credits. Campaign and skirmish only. |
-
-Install the same way as an upstream release: copy `Game.exe` into the
-Tiberian Sun folder. Back up the original `Game.exe` first.
-
----
 
 # OpenTS
 
@@ -150,6 +230,8 @@ GPL Section 7 terms in [LICENSE.md](LICENSE.md).
 
 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) thanks the people, projects, and
 communities whose work made OpenTS possible.
+
+</details>
 
 ## Support
 

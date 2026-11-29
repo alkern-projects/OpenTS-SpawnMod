@@ -539,7 +539,7 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 		if (rel.Y >= CHEATS_Y && rel.Y < CHEATS_Y + BAR_H) {
 			if (rel.X >= PAD && rel.X < PAD + CHEAT_W) {
 				CheatFastBuild = !CheatFastBuild;
-				std::snprintf(Status, sizeof(Status), "Fast build %s (1s, vehicles 2s)", CheatFastBuild ? "ON" : "OFF");
+				std::snprintf(Status, sizeof(Status), "Fast build %s (1 sec)", CheatFastBuild ? "ON" : "OFF");
 			} else if (rel.X >= PAD + CHEAT_W + GAP && rel.X < PAD + CHEAT_W * 2 + GAP) {
 				PlayerPtr->Refund_Money(MONEY_AMOUNT);
 				std::snprintf(Status, sizeof(Status), "+%d credits", MONEY_AMOUNT);

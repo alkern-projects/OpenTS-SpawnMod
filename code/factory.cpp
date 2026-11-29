@@ -77,7 +77,7 @@
 **	little longer than everything else.
 */
 #define	FAST_BUILD_MS			1000
-#define	FAST_BUILD_VEHICLE_MS	2000
+#define	FAST_BUILD_VEHICLE_MS	1000
 
 namespace {
 
