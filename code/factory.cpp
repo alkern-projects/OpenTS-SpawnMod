@@ -69,6 +69,29 @@
 #include "super.hh"
 
 #include <algorithm>
+#include <unordered_map>
+
+
+/*
+**	Fast construction cheat: how long every build takes, in real milliseconds.
+*/
+#define	FAST_BUILD_MS	1000
+
+namespace {
+
+/*
+**	Progress of each factory under the fast construction cheat. It is input-side state only
+**	and is never saved; an entry is dropped once its production completes.
+*/
+struct FastBuildState {
+	ULONGLONG Last;			// When this factory last advanced, in milliseconds.
+	double Stage;			// Fractional production stage reached so far.
+	uintptr_t Item;			// What is being built, so a reused factory starts over.
+};
+
+std::unordered_map<void const *, FastBuildState> FastBuilds;
+
+}
 
 /***********************************************************************************************
  * FactoryClass::FactoryClass -- Default constructor for factory objects.                      *
@@ -160,16 +183,44 @@ void FactoryClass::AI(void)
 	if (!IsSuspended && (Object != NULL || SpecialItem)) {
 
 		/*
-		**	Instant construction cheat: pay what is left of the price and finish now.
-		**	Without enough money, production carries on at the normal pace.
+		**	Fast construction cheat: every build takes FAST_BUILD_MS of real time. Progress
+		**	follows the clock, but a long gap (a paused game) only counts a tenth of a second,
+		**	so production does not jump ahead. Each step is still paid for; without the money
+		**	production waits.
 		*/
-		if (CheatInstantBuild && House == PlayerPtr && SpawnPanelClass::Is_Allowed() && !Has_Completed() && Balance <= House->Available_Money()) {
-			House->Spend_Money(Balance);
-			Balance = 0;
-			Set_Stage(STEP_COUNT);
-			IsSuspended = true;
-			Set_Rate(0);
-			IsDifferent = true;
+		if (CheatFastBuild && House == PlayerPtr && SpawnPanelClass::Is_Allowed() && !Has_Completed()) {
+			ULONGLONG now = GetTickCount64();
+			uintptr_t item = (Object != NULL) ? (uintptr_t)Object : (uintptr_t)(SpecialItem + 1);
+			FastBuildState & state = FastBuilds[this];
+			if (state.Last == 0 || state.Item != item || now - state.Last > 1000) {
+				state.Last = now;
+				state.Stage = Fetch_Stage();
+				state.Item = item;
+			}
+
+			ULONGLONG elapsed = std::min<ULONGLONG>(now - state.Last, 100);
+			state.Last = now;
+			state.Stage = std::min(state.Stage + double(elapsed) * STEP_COUNT / FAST_BUILD_MS, (double)STEP_COUNT);
+
+			while (Fetch_Stage() < (int)state.Stage) {
+				int cost = std::min(Cost_Per_Tick(), Balance);
+				if (cost > House->Available_Money()) {
+					state.Stage = Fetch_Stage();
+					break;
+				}
+				House->Spend_Money(cost);
+				Balance -= cost;
+				Set_Stage(Fetch_Stage() + 1);
+				IsDifferent = true;
+			}
+
+			if (Fetch_Stage() >= STEP_COUNT) {
+				IsSuspended = true;
+				Set_Rate(0);
+				House->Spend_Money(Balance);
+				Balance = 0;
+				FastBuilds.erase(this);
+			}
 			return;
 		}
 

@@ -4953,28 +4953,28 @@ static void Cheat_Message(char const * text)
 }
 
 
-class InstantBuildCommandClass : public CommandClass
+class FastBuildCommandClass : public CommandClass
 {
 	public:
 		virtual char const * Get_Unique_Name(void) const {
-			return("InstantBuild");
+			return("FastBuild");
 		}
 		virtual char const * Get_Display_Name(void) const {
-			return("Instant Construction");
+			return("Fast Construction (1 sec)");
 		}
 		virtual char const * Get_Category(void) const {
 			return(Fetch_String((TXT_INTERFACE)));
 		}
 		virtual char const * Get_Description(void) const {
-			return("Turns instant construction on or off. Your buildings and units finish as soon as their price can be paid. Campaign and skirmish only.");
+			return("Turns fast construction on or off. Everything you build takes one second, still paid for as it builds. Campaign and skirmish only.");
 		}
 
 		virtual void Execute(void) const {
 			if (!SpawnPanelClass::Is_Allowed()) {
 				return;
 			}
-			CheatInstantBuild = !CheatInstantBuild;
-			Cheat_Message(CheatInstantBuild ? "Instant construction ON" : "Instant construction OFF");
+			CheatFastBuild = !CheatFastBuild;
+			Cheat_Message(CheatFastBuild ? "Fast construction (1 sec) ON" : "Fast construction (1 sec) OFF");
 		}
 };
 
@@ -5208,7 +5208,7 @@ static void Init_Commands(void)
 	AllCommands.Add(new ManualPlaceCommandClass);
 
 	AllCommands.Add(new SpawnPanelCommandClass);
-	AllCommands.Add(new InstantBuildCommandClass);
+	AllCommands.Add(new FastBuildCommandClass);
 	AllCommands.Add(new AddMoneyCommandClass);
 
 	const CommandClass * delwpcmd = new DeleteWaypointCommandClass;

@@ -53,7 +53,7 @@
 
 
 SpawnPanelClass SpawnPanel;
-bool CheatInstantBuild = false;
+bool CheatFastBuild = false;
 
 
 namespace {
@@ -538,8 +538,8 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 
 		if (rel.Y >= CHEATS_Y && rel.Y < CHEATS_Y + BAR_H) {
 			if (rel.X >= PAD && rel.X < PAD + CHEAT_W) {
-				CheatInstantBuild = !CheatInstantBuild;
-				std::snprintf(Status, sizeof(Status), "Instant construction %s", CheatInstantBuild ? "ON" : "OFF");
+				CheatFastBuild = !CheatFastBuild;
+				std::snprintf(Status, sizeof(Status), "Fast build (1 sec) %s", CheatFastBuild ? "ON" : "OFF");
 			} else if (rel.X >= PAD + CHEAT_W + GAP && rel.X < PAD + CHEAT_W * 2 + GAP) {
 				PlayerPtr->Refund_Money(MONEY_AMOUNT);
 				std::snprintf(Status, sizeof(Status), "+%d credits", MONEY_AMOUNT);
@@ -726,9 +726,9 @@ void SpawnPanelClass::Render(void)
 	**	Cheat buttons: instant construction toggle and free money.
 	*/
 	Rect buildrect = local(PAD, CHEATS_Y, CHEAT_W, BAR_H);
-	surface.Fill_Rect(buildrect, CheatInstantBuild ? barhot : bar);
+	surface.Fill_Rect(buildrect, CheatFastBuild ? barhot : bar);
 	surface.Draw_Rect(buildrect, border);
-	Fancy_Text_Print(CheatInstantBuild ? "Instant Build: ON" : "Instant Build: OFF", surface, buildrect, Point2D(CHEAT_W / 2, 2), CheatInstantBuild ? gold : white, TBLACK, ctext);
+	Fancy_Text_Print(CheatFastBuild ? "Fast Build 1s: ON" : "Fast Build 1s: OFF", surface, buildrect, Point2D(CHEAT_W / 2, 2), CheatFastBuild ? gold : white, TBLACK, ctext);
 
 	Rect moneyrect = local(PAD + CHEAT_W + GAP, CHEATS_Y, CHEAT_W, BAR_H);
 	surface.Fill_Rect(moneyrect, bar);

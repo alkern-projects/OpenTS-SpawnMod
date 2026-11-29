@@ -87,7 +87,7 @@ class SpawnPanelClass : public GadgetClass
 extern SpawnPanelClass SpawnPanel;
 
 /*
-**	Cheat: while set, the player's factories finish whatever they build at once, as soon as
-**	the full price can be paid. Campaign and skirmish only. Not saved.
+**	Cheat: while set, everything the player's factories build takes one second. Campaign and
+**	skirmish only. Not saved.
 */
-extern bool CheatInstantBuild;
+extern bool CheatFastBuild;
