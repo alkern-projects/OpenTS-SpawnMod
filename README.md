@@ -96,6 +96,13 @@ mod; extract the zip again to reinstall.
 Saves and multiplayer follow the same rules as upstream OpenTS: play only with
 others running the same build.
 
+## Testing and feedback
+
+The mod is still being tested. If something breaks or feels wrong, please open an
+[issue](https://github.com/alkern-projects/OpenTS-SpawnMod/issues/new/choose) and
+say what you were doing, the game mode and the map. Please report problems with this
+mod here, not to the OpenTS project.
+
 ## Building
 
 Same as upstream ([docs/BUILDING.md](docs/BUILDING.md)): Visual Studio 2022 with
