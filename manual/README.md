@@ -18,8 +18,6 @@ authored pages explain behavior, structure, compatibility, and use.
   and Markdown vocabulary.
 - [Maintaining](MAINTAINING.md) defines generated contracts, releases, routes,
   extraction changes, and publication behavior.
-- [Agent instructions](AGENTS.md) add a small set of rules for agents working
-  in this directory.
 
 ## Directory map
 
