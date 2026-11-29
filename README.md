@@ -55,7 +55,7 @@ only, so they are disabled in multiplayer.
 
 ## Default keys
 
-| Key | Action | `KEYBOARD.INI` entry |
+| Key | Action | Command name |
 | --- | --- | --- |
 | A | Attack move | `AttackMove=65` |
 | S | Stop | `StopObject=83` |
@@ -66,9 +66,9 @@ only, so they are disabled in multiplayer.
 | F6 | Fast construction on/off | `FastBuild=117` |
 | F7 | +10000 credits | `AddMoney=118` |
 
-The new commands appear in **Options → Keyboard** under *Interface* and *Control*,
-where they can be rebound. If your `KEYBOARD.INI` already binds A to
-`ToggleAlliance`, set `ToggleAlliance=0` to free it.
+These keys work out of the box; there is nothing to add to `KEYBOARD.INI`. A takes over
+from Toggle Alliance, its stock binding. The commands appear in **Options → Keyboard**
+under *Interface* and *Control*, where they can be rebound like any other key.
 
 ## Installation
 
@@ -79,22 +79,11 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 4. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
    and extract everything into the game folder (`Game.exe`, `Language.dll` and the `ui`
    folder), replacing the files when asked.
-5. Open `KEYBOARD.INI` in the game folder and add the keys under `[Hotkey]`:
-
-   ```ini
-   [Hotkey]
-   AttackMove=65
-   SpawnPanel=116
-   FastBuild=117
-   AddMoney=118
-   ```
-
-   If the file has `ToggleAlliance=65`, change it to `ToggleAlliance=0` so A is free.
-6. Start the game from Steam as usual. Tick **Modern Mouse** in
+5. Start the game from Steam as usual. Tick **Modern Mouse** in
    **Options → Game Controls** for left click to select and right click to order
    (or set `ModernMouse=yes` under `[Options]` in `SUN.INI`).
 
-**Uninstall:** put the backed-up `Game.exe` and `Language.dll` back. Steam's
+**Uninstall:** put the backed-up `Game.exe` and `Language.dll` back and delete the `ui` folder. Steam's
 *Verify integrity of game files* also restores the originals, which removes the
 mod; extract the zip again to reinstall.
 

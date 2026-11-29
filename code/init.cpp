@@ -5588,6 +5588,61 @@ static void Init_Commands(void)
 /// </summary>
 /// <returns>bool; Was the keyboard file loaded?</returns>
 /// <remarks>The command list must already be built before calling this routine.</remarks>
+/// <summary>
+/// Finds the command that goes by the specified unique name, or NULL if there is none.
+/// </summary>
+static CommandClass const * Find_Command(char const * name)
+{
+	for (int index = 0; index < AllCommands.Count(); index++) {
+		if (strcmp(AllCommands[index]->Get_Unique_Name(), name) == 0) {
+			return(AllCommands[index]);
+		}
+	}
+	return(NULL);
+}
+
+
+/// <summary>
+/// Gives the mod's own commands their default keys when the keyboard file says nothing about
+/// them, so a fresh install works without editing KEYBOARD.INI. A command the file names,
+/// even with 0 to leave it unbound, keeps the file's choice. A default key already taken by
+/// another command is left alone, except that A moves from Toggle Alliance, its stock
+/// binding, to Attack Move.
+/// </summary>
+/// <param name="ini">The keyboard file as loaded, or an empty one if it could not be read.</param>
+static void Apply_Mod_Default_Hotkeys(CCINIClass & ini)
+{
+	static struct {
+		char const * Name;
+		int Key;
+	} const _defaults[] = {
+		{"AttackMove", 'A'},
+		{"SpawnPanel", VK_F5},
+		{"FastBuild", VK_F6},
+		{"AddMoney", VK_F7},
+	};
+
+	for (auto const & entry : _defaults) {
+		CommandClass const * command = Find_Command(entry.Name);
+		if (command == NULL || ini.Get_Int("Hotkey", entry.Name, -1) != -1) {
+			continue;
+		}
+
+		if (HotkeyCommands.Is_Present(entry.Key)) {
+			CommandClass const * holder = HotkeyCommands[entry.Key];
+			bool alliance = holder != NULL && strcmp(holder->Get_Unique_Name(), "ToggleAlliance") == 0;
+			if (!(alliance && strcmp(entry.Name, "AttackMove") == 0)) {
+				continue;
+			}
+			HotkeyCommands.Remove_Index(entry.Key);
+		}
+
+		HotkeyCommands.Add_Index(entry.Key, command);
+		DebugString("Default key %d given to %s.\n", entry.Key, entry.Name);
+	}
+}
+
+
 bool Init_Hotkeys(void)
 {
 	CCINIClass ini;
@@ -5620,10 +5675,12 @@ bool Init_Hotkeys(void)
 			}
 		}
 
+		Apply_Mod_Default_Hotkeys(ini);
 		return(true);
 	}
 
 	DebugString("Unable to load KEYBOARD.INI\n");
+	Apply_Mod_Default_Hotkeys(ini);
 	return(false);
 }
 
