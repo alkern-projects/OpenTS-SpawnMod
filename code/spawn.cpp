@@ -72,7 +72,10 @@ constexpr int HEADER_Y = PAD;
 constexpr int TABS_Y = HEADER_Y + BAR_H + GAP;
 constexpr int GRID_Y = TABS_Y + BAR_H + GAP;
 constexpr int FOOTER_Y = GRID_Y + ROWS * CAMEO_H + (ROWS - 1) * GAP + GAP;
-constexpr int PANEL_H = FOOTER_Y + BAR_H + PAD;
+constexpr int CHEATS_Y = FOOTER_Y + BAR_H + GAP;
+constexpr int PANEL_H = CHEATS_Y + BAR_H + PAD;
+constexpr int CHEAT_W = (PANEL_W - PAD * 2 - GAP) / 2;
+constexpr int MONEY_AMOUNT = 10000;
 
 constexpr int OWNER_X = 52;
 constexpr int OWNER_W = 190;
@@ -533,6 +536,17 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 			return(true);
 		}
 
+		if (rel.Y >= CHEATS_Y && rel.Y < CHEATS_Y + BAR_H) {
+			if (rel.X >= PAD && rel.X < PAD + CHEAT_W) {
+				CheatInstantBuild = !CheatInstantBuild;
+				std::snprintf(Status, sizeof(Status), "Instant construction %s", CheatInstantBuild ? "ON" : "OFF");
+			} else if (rel.X >= PAD + CHEAT_W + GAP && rel.X < PAD + CHEAT_W * 2 + GAP) {
+				PlayerPtr->Refund_Money(MONEY_AMOUNT);
+				std::snprintf(Status, sizeof(Status), "+%d credits", MONEY_AMOUNT);
+			}
+			return(true);
+		}
+
 		if (rel.Y >= FOOTER_Y && rel.Y < FOOTER_Y + BAR_H) {
 			if (rel.X < PAD + PAGE_W) {
 				Page = (Page + Page_Count() - 1) % Page_Count();
@@ -707,4 +721,19 @@ void SpawnPanelClass::Render(void)
 	}
 	Rect footrect = local(PAD + PAGE_W + GAP, FOOTER_Y, PANEL_W - PAD * 2 - PAGE_W * 2 - GAP * 2, BAR_H);
 	Fancy_Text_Print(footer, surface, footrect, Point2D(footrect.Width / 2, 2), grey, TBLACK, ctext);
+
+	/*
+	**	Cheat buttons: instant construction toggle and free money.
+	*/
+	Rect buildrect = local(PAD, CHEATS_Y, CHEAT_W, BAR_H);
+	surface.Fill_Rect(buildrect, CheatInstantBuild ? barhot : bar);
+	surface.Draw_Rect(buildrect, border);
+	Fancy_Text_Print(CheatInstantBuild ? "Instant Build: ON" : "Instant Build: OFF", surface, buildrect, Point2D(CHEAT_W / 2, 2), CheatInstantBuild ? gold : white, TBLACK, ctext);
+
+	Rect moneyrect = local(PAD + CHEAT_W + GAP, CHEATS_Y, CHEAT_W, BAR_H);
+	surface.Fill_Rect(moneyrect, bar);
+	surface.Draw_Rect(moneyrect, border);
+	char moneytext[32];
+	std::snprintf(moneytext, sizeof(moneytext), "+%d Credits", MONEY_AMOUNT);
+	Fancy_Text_Print(moneytext, surface, moneyrect, Point2D(CHEAT_W / 2, 2), white, TBLACK, ctext);
 }
