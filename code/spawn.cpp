@@ -37,6 +37,7 @@
 #include "session.h"
 #include "shapeset.h"
 #include "stimer.h"
+#include "super.h"
 #include "overtype.h"
 #include "rgb.h"
 #include "surface.h"
@@ -54,6 +55,10 @@
 
 SpawnPanelClass SpawnPanel;
 bool CheatFastBuild = false;
+bool CheatGodMode = false;
+bool CheatUnlimitedPower = false;
+bool CheatSuperReady = false;
+bool CheatUnlockAll = false;
 
 
 namespace {
@@ -73,9 +78,11 @@ constexpr int TABS_Y = HEADER_Y + BAR_H + GAP;
 constexpr int FACTION_Y = TABS_Y + BAR_H + GAP;
 constexpr int GRID_Y = FACTION_Y + BAR_H + GAP;
 constexpr int FOOTER_Y = GRID_Y + ROWS * CAMEO_H + (ROWS - 1) * GAP + GAP;
+constexpr int CHEAT_COLS = 5;
+constexpr int CHEAT_ROWS = 2;
 constexpr int CHEATS_Y = FOOTER_Y + BAR_H + GAP;
-constexpr int PANEL_H = CHEATS_Y + BAR_H + PAD;
-constexpr int CHEAT_W = (PANEL_W - PAD * 2 - GAP) / 2;
+constexpr int PANEL_H = CHEATS_Y + CHEAT_ROWS * BAR_H + (CHEAT_ROWS - 1) * GAP + PAD;
+constexpr int CHEAT_W = (PANEL_W - PAD * 2 - GAP * (CHEAT_COLS - 1)) / CHEAT_COLS;
 constexpr int MONEY_AMOUNT = 10000;
 
 constexpr int OWNER_X = 52;
@@ -83,12 +90,136 @@ constexpr int OWNER_W = 190;
 constexpr int QTY_X = OWNER_X + OWNER_W + GAP;
 constexpr int QTY_W = 64;
 constexpr int CLOSE_W = 44;
+constexpr int VET_X = QTY_X + QTY_W + GAP;
 constexpr int PAGE_W = 20;
 
 constexpr int QUANTITIES[] = {1, 5, 10};
 
 char const * const TAB_NAMES[] = {"Infantry", "Vehicles", "Aircraft", "Buildings"};
 char const * const FACTION_NAMES[] = {"All", "GDI", "Nod", "Other"};
+char const * const VETERANCY_NAMES[] = {"Rookie", "Vet", "Elite"};
+
+enum CheatType {
+	CHEAT_FAST_BUILD,
+	CHEAT_MONEY,
+	CHEAT_REVEAL,
+	CHEAT_GOD,
+	CHEAT_POWER,
+	CHEAT_SUPER,
+	CHEAT_UNLOCK,
+	CHEAT_HEAL,
+	CHEAT_ELITE,
+	CHEAT_DELETE,
+	CHEAT_COUNT
+};
+
+char const * const CHEAT_NAMES[CHEAT_COUNT] = {
+	"Fast Build", "+10000", "Reveal Map", "God Mode", "Power",
+	"SW Ready", "Unlock All", "Heal Sel", "Elite Sel", "Delete Sel"
+};
+
+/*
+**	Is this cheat a switch that is currently on? One-shot cheats are never on.
+*/
+bool Cheat_Is_On(int cheat)
+{
+	switch (cheat) {
+		case CHEAT_FAST_BUILD:	return(CheatFastBuild);
+		case CHEAT_GOD:			return(CheatGodMode);
+		case CHEAT_POWER:		return(CheatUnlimitedPower);
+		case CHEAT_SUPER:		return(CheatSuperReady);
+		case CHEAT_UNLOCK:		return(CheatUnlockAll);
+		case CHEAT_REVEAL:		return(PlayerPtr != NULL && PlayerPtr->IsVisionary);
+		default:				return(false);
+	}
+}
+
+/*
+**	Carries out a cheat button and writes what happened into the status text.
+*/
+void Cheat_Execute(int cheat, char * status, size_t size)
+{
+	auto onoff = [](bool on) { return(on ? "ON" : "OFF"); };
+
+	switch (cheat) {
+		case CHEAT_FAST_BUILD:
+			CheatFastBuild = !CheatFastBuild;
+			std::snprintf(status, size, "Fast build %s (1 sec)", onoff(CheatFastBuild));
+			break;
+
+		case CHEAT_MONEY:
+			PlayerPtr->Refund_Money(MONEY_AMOUNT);
+			std::snprintf(status, size, "+%d credits", MONEY_AMOUNT);
+			break;
+
+		case CHEAT_REVEAL:
+			Map.Reveal_The_Map();
+			std::snprintf(status, size, "Map revealed");
+			break;
+
+		case CHEAT_GOD:
+			CheatGodMode = !CheatGodMode;
+			std::snprintf(status, size, "God mode %s", onoff(CheatGodMode));
+			break;
+
+		case CHEAT_POWER:
+			CheatUnlimitedPower = !CheatUnlimitedPower;
+			PlayerPtr->RecalcPower = true;
+			std::snprintf(status, size, "Unlimited power %s", onoff(CheatUnlimitedPower));
+			break;
+
+		case CHEAT_SUPER:
+			CheatSuperReady = !CheatSuperReady;
+			std::snprintf(status, size, "Super weapons always ready %s", onoff(CheatSuperReady));
+			break;
+
+		case CHEAT_UNLOCK:
+			CheatUnlockAll = !CheatUnlockAll;
+			PlayerPtr->IsRecalcNeeded = true;
+			std::snprintf(status, size, "Unlock all %s", onoff(CheatUnlockAll));
+			break;
+
+		case CHEAT_HEAL:
+		case CHEAT_ELITE:
+		case CHEAT_DELETE: {
+			/*
+			**	Work on a copy: deleting an object takes it out of the selection.
+			*/
+			std::vector<ObjectClass *> picked;
+			for (int index = 0; index < CurrentObject.Count(); index++) {
+				picked.push_back(CurrentObject[index]);
+			}
+			int done = 0;
+			for (ObjectClass * object : picked) {
+				if (object == NULL || !object->IsActive) continue;
+				if (cheat == CHEAT_HEAL) {
+					object->Strength = object->Class_Of()->MaxStrength;
+					object->Mark(MARK_CHANGE);
+					done++;
+				} else if (cheat == CHEAT_ELITE) {
+					TechnoClass * techno = dynamic_cast<TechnoClass *>(object);
+					if (techno != NULL) {
+						techno->Veterancy.Set_Elite(true);
+						done++;
+					}
+				} else {
+					object->Delete_Me();
+					done++;
+				}
+			}
+			char const * verb = (cheat == CHEAT_HEAL) ? "Healed" : (cheat == CHEAT_ELITE) ? "Promoted" : "Deleted";
+			if (done > 0) {
+				std::snprintf(status, size, "%s %d selected", verb, done);
+			} else {
+				std::snprintf(status, size, "Select something first");
+			}
+			break;
+		}
+
+		default:
+			break;
+	}
+}
 
 /*
 **	The ownable bit of a house type, or zero when the scenario has no such house type.
@@ -117,6 +248,7 @@ SpawnPanelClass::SpawnPanelClass(void) :
 	PanelRect(0, 0, PANEL_W, PANEL_H),
 	Tab(TAB_INFANTRY),
 	Faction(FACTION_ALL),
+	Veterancy(0),
 	Page(0),
 	OwnerIndex(-1),
 	Quantity(0),
@@ -403,6 +535,8 @@ bool SpawnPanelClass::Spawn_One(Cell const & cell)
 		}
 	} else {
 		techno->Enter_Idle_Mode();
+		if (Veterancy == 1) techno->Veterancy.Set_Veteran(true);
+		if (Veterancy == 2) techno->Veterancy.Set_Elite(true);
 	}
 
 	if (house == PlayerPtr && techno->IsActive && !techno->IsDiscoveredByPlayer) {
@@ -459,6 +593,21 @@ int SpawnPanelClass::Hit_Cameo(Point2D const & point) const
 		if (Is_Within(Cameo_Rect(slot), point)) return(index);
 	}
 	return(-1);
+}
+
+
+/// <summary>
+/// Reports whether a click at this screen point belongs to the panel: anywhere on the panel,
+/// and anywhere on the map while a type is armed for placing. The tactical map reads raw
+/// mouse messages on its own, so it asks here first and leaves such clicks alone.
+/// </summary>
+bool SpawnPanelClass::Wants_Mouse(int x, int y) const
+{
+	if (!Is_Open()) {
+		return(false);
+	}
+	Point2D point(x, y);
+	return(Is_Within(PanelRect, point) || (Armed != NULL && Is_Within(TacticalRect, point)));
 }
 
 
@@ -546,6 +695,8 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 				Cycle_Owner(1);
 			} else if (rel.X >= QTY_X && rel.X < QTY_X + QTY_W) {
 				Quantity = (Quantity + 1) % (int)std::size(QUANTITIES);
+			} else if (rel.X >= VET_X && rel.X < PANEL_W - PAD - CLOSE_W - GAP) {
+				Veterancy = (Veterancy + 1) % (int)std::size(VETERANCY_NAMES);
 			} else if (rel.X >= PANEL_W - PAD - CLOSE_W) {
 				CloseOnRelease = true;
 			}
@@ -563,13 +714,11 @@ int SpawnPanelClass::Action(unsigned flags, KeyNumType & key)
 			return(true);
 		}
 
-		if (rel.Y >= CHEATS_Y && rel.Y < CHEATS_Y + BAR_H) {
-			if (rel.X >= PAD && rel.X < PAD + CHEAT_W) {
-				CheatFastBuild = !CheatFastBuild;
-				std::snprintf(Status, sizeof(Status), "Fast build %s (1 sec)", CheatFastBuild ? "ON" : "OFF");
-			} else if (rel.X >= PAD + CHEAT_W + GAP && rel.X < PAD + CHEAT_W * 2 + GAP) {
-				PlayerPtr->Refund_Money(MONEY_AMOUNT);
-				std::snprintf(Status, sizeof(Status), "+%d credits", MONEY_AMOUNT);
+		if (rel.Y >= CHEATS_Y && rel.Y < CHEATS_Y + CHEAT_ROWS * (BAR_H + GAP)) {
+			int row = (rel.Y - CHEATS_Y) / (BAR_H + GAP);
+			int col = (rel.X - PAD) / (CHEAT_W + GAP);
+			if (rel.X >= PAD && col >= 0 && col < CHEAT_COLS && row >= 0 && row < CHEAT_ROWS) {
+				Cheat_Execute(row * CHEAT_COLS + col, Status, sizeof(Status));
 			}
 			return(true);
 		}
@@ -687,6 +836,12 @@ void SpawnPanelClass::Render(void)
 	std::snprintf(qtytext, sizeof(qtytext), "Qty x%d", QUANTITIES[Quantity]);
 	Fancy_Text_Print(qtytext, surface, qtyrect, Point2D(QTY_W / 2, 2), white, TBLACK, ctext);
 
+	int vetw = PANEL_W - PAD - CLOSE_W - GAP - VET_X;
+	Rect vetrect = local(VET_X, HEADER_Y, vetw, BAR_H);
+	surface.Fill_Rect(vetrect, Veterancy > 0 ? barhot : bar);
+	surface.Draw_Rect(vetrect, border);
+	Fancy_Text_Print(VETERANCY_NAMES[Veterancy], surface, vetrect, Point2D(vetw / 2, 2), Veterancy > 0 ? gold : white, TBLACK, ctext);
+
 	Rect closerect = local(PANEL_W - PAD - CLOSE_W, HEADER_Y, CLOSE_W, BAR_H);
 	surface.Fill_Rect(closerect, bar);
 	surface.Draw_Rect(closerect, border);
@@ -772,17 +927,34 @@ void SpawnPanelClass::Render(void)
 	Fancy_Text_Print(footer, surface, footrect, Point2D(footrect.Width / 2, 2), grey, TBLACK, ctext);
 
 	/*
-	**	Cheat buttons: instant construction toggle and free money.
+	**	Cheat buttons. Switches that are on are lit.
 	*/
-	Rect buildrect = local(PAD, CHEATS_Y, CHEAT_W, BAR_H);
-	surface.Fill_Rect(buildrect, CheatFastBuild ? barhot : bar);
-	surface.Draw_Rect(buildrect, border);
-	Fancy_Text_Print(CheatFastBuild ? "Fast Build: ON" : "Fast Build: OFF", surface, buildrect, Point2D(CHEAT_W / 2, 2), CheatFastBuild ? gold : white, TBLACK, ctext);
+	for (int cheat = 0; cheat < CHEAT_COUNT; cheat++) {
+		int row = cheat / CHEAT_COLS;
+		int col = cheat % CHEAT_COLS;
+		Rect cheatrect = local(PAD + col * (CHEAT_W + GAP), CHEATS_Y + row * (BAR_H + GAP), CHEAT_W, BAR_H);
+		bool on = Cheat_Is_On(cheat);
+		surface.Fill_Rect(cheatrect, on ? barhot : bar);
+		surface.Draw_Rect(cheatrect, border);
+		Fancy_Text_Print(CHEAT_NAMES[cheat], surface, cheatrect, Point2D(CHEAT_W / 2, 2), on ? gold : white, TBLACK, ctext);
+	}
+}
 
-	Rect moneyrect = local(PAD + CHEAT_W + GAP, CHEATS_Y, CHEAT_W, BAR_H);
-	surface.Fill_Rect(moneyrect, bar);
-	surface.Draw_Rect(moneyrect, border);
-	char moneytext[32];
-	std::snprintf(moneytext, sizeof(moneytext), "+%d Credits", MONEY_AMOUNT);
-	Fancy_Text_Print(moneytext, surface, moneyrect, Point2D(CHEAT_W / 2, 2), white, TBLACK, ctext);
+
+/// <summary>
+/// Keeps the ongoing cheats applied. Super weapons are topped up every frame while their
+/// cheat is on.
+/// </summary>
+void Cheats_AI(void)
+{
+	if (!CheatSuperReady || !SpawnPanelClass::Is_Allowed()) {
+		return;
+	}
+
+	for (int index = 0; index < PlayerPtr->SuperWeapon.Count(); index++) {
+		SuperClass * super = PlayerPtr->SuperWeapon[index];
+		if (super != NULL && super->Is_Present() && !super->Is_Ready()) {
+			super->Forced_Charge(false);
+		}
+	}
 }

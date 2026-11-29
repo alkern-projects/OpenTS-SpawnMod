@@ -67,6 +67,7 @@
 #include "always.h"
 
 #include "radar.h"
+#include "orders.h"
 
 #include "_convert.h"
 #include "_keyboar.h"
@@ -611,9 +612,17 @@ int RadarClass::RTacticalClass::Action(unsigned flags, KeyNumType & key)
 				**	intercepted and possible rubber-band mode is flagged.
 				*/
 				if (flags & LEFTRELEASE && !drag_select_aborted) {
-					Map.Mouse_Left_Release(Coord(cell), cell, object, action, true);
-					if (AttackMoveMode) {
-						Map.Set_Attack_Move_Mode(false);
+					if (AttackMoveMode && AttackMove::Is_Allowed()) {
+						bool queued = AttackMove::Is_Queue_Key_Down();
+						AttackMove::Issue(cell, queued);
+						if (!queued) {
+							Map.Set_Attack_Move_Mode(false);
+						}
+					} else {
+						Map.Mouse_Left_Release(Coord(cell), cell, object, action, true);
+						if (AttackMoveMode) {
+							Map.Set_Attack_Move_Mode(false);
+						}
 					}
 				}
 

@@ -40,6 +40,9 @@ class SpawnPanelClass : public GadgetClass
 		void Close(void);
 		bool Is_Open(void) const;
 
+		/// Does the panel own a mouse click at this screen point? Then the tactical map must ignore it.
+		bool Wants_Mouse(int x, int y) const;
+
 		/// Draws the panel onto the composite surface; called once per frame by the screen.
 		void Render(void);
 
@@ -80,6 +83,7 @@ class SpawnPanelClass : public GadgetClass
 		Rect PanelRect;
 		TabType Tab;
 		FactionType Faction;
+		int Veterancy;
 		int Page;
 		int OwnerIndex;
 		int Quantity;
@@ -100,3 +104,16 @@ extern SpawnPanelClass SpawnPanel;
 **	Campaign and skirmish only. Not saved.
 */
 extern bool CheatFastBuild;
+
+/*
+**	More cheats for the player, all campaign and skirmish only and not saved:
+**	no damage, power always covering the drain, super weapons kept charged, and no tech
+**	level or prerequisite limits on building.
+*/
+extern bool CheatGodMode;
+extern bool CheatUnlimitedPower;
+extern bool CheatSuperReady;
+extern bool CheatUnlockAll;
+
+/// Keeps the ongoing cheats applied; called once per game frame.
+void Cheats_AI(void);

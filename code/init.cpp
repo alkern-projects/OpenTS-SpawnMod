@@ -156,6 +156,7 @@
 #include "skirmish.h"
 #include "smudtype.h"
 #include "spawn.h"
+#include "orders.h"
 #include "stimer.h"
 #include "tactical.h"
 #include "tag.h"
@@ -3698,6 +3699,7 @@ class StopCommandClass : public CommandClass
 		}
 
 		virtual void Execute(void) const {
+			AttackMove::Forget_Selected();
 			if (CurrentObject.Count() > 0) {
 				for (int index = 0; index < CurrentObject.Count(); index++) {
 					ObjectClass const * tech = CurrentObject[index];
@@ -3725,7 +3727,7 @@ class AttackMoveCommandClass : public CommandClass
 			return(Fetch_String((TXT_CONTROL)));
 		}
 		virtual char const * Get_Description(void) const {
-			return("The next left click sends the selected units to guard the clicked area, attacking enemies they meet. Right click cancels.");
+			return("The next left click sends the selected units to the clicked spot, fighting enemies in range on the way. Hold the queue move key (Q) to add more destinations. Right click cancels.");
 		}
 
 		virtual void Execute(void) const {
@@ -3801,6 +3803,7 @@ class GuardCommandClass : public CommandClass
 		}
 
 		virtual void Execute(void) const {
+			AttackMove::Forget_Selected();
 			if (CurrentObject.Count() > 0) {
 				AllowVoice = true;
 				for (int index = 0; index < CurrentObject.Count(); index++) {

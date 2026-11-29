@@ -36,6 +36,8 @@
 #include "always.h"
 
 #include "logic.h"
+#include "orders.h"
+#include "spawn.h"
 
 #include "_bench.h"
 #include "_map.h"
@@ -239,6 +241,9 @@ void LogicClass::AI(void)
 	int index;
 
 	FramesThisSecond++;
+
+	AttackMove::AI();
+	Cheats_AI();
 
 	/*
 	**	Handle any general timer trigger events.

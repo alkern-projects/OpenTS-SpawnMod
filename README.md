@@ -6,8 +6,8 @@
 
 OpenTS SpawnMod is a modified version of [OpenTS](https://github.com/OpenTS-Developers/OpenTS),
 the open-source rebuild of the Tiberian Sun engine. It adds a spawn panel and
-single-player cheats (fast construction, free money), plus modern RTS controls,
-attack move and frame-rate independent scrolling.
+single-player cheats (fast build, money, god mode, reveal map and more), plus modern
+RTS controls, attack move, queued orders and frame-rate independent scrolling.
 Everything else is upstream OpenTS 0.1.0.
 
 ![Gameplay](screenshots/gameplay.jpg)
@@ -18,28 +18,38 @@ Everything else is upstream OpenTS 0.1.0.
 
 | Feature | Description |
 | --- | --- |
-| **Modern mouse** | Left click selects, right click gives orders, hold the right button and drag to scroll. A quick right click is always an order. Building placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. Turn it off with `ModernMouse=no`. |
-| **Attack move** | Press the hotkey, then left click a destination. The selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Works on the radar too. |
+| **Modern mouse** | Left click selects, right click gives orders, hold the right button and drag to scroll. A quick right click is always an order. Building placement, repair, sell, power, waypoint and superweapon modes keep the classic controls. Turn it on or off in **Options → Game Controls → Modern Mouse**. |
+| **Attack move** | Press A, then left click a destination. The units head for it, stop to fight enemies that come within weapon range, then carry on. Right click cancels. Works on the radar too. In multiplayer it falls back to a guard-area order. |
+| **Queued orders** | Hold **Shift** (or Q) while giving move orders to queue destinations; the units visit them in turn. Shift also queues attack move destinations. |
 | **Frame-rate independent scrolling** | Edge and drag scrolling run at the same speed on every computer instead of speeding up with the frame rate, so the Scroll Rate slider works again on fast PCs. |
 
-![Attack move: five Mammoth Mk IIs ordered across the map with the A key](screenshots/attack-move.jpg)
-<p align="center"><i>Attack move: press A, then click the destination.</i></p>
+![Attack move: Mammoth Mk IIs firing on Nod Titans while moving to their destination](screenshots/attack-move.jpg)
+<p align="center"><i>Attack move: the Mammoths fire on the Titans in range and keep going.</i></p>
 
 ### Cheats (campaign and skirmish only)
 
-| Cheat | Description |
+Everything is in the **spawn panel (F5)**:
+
+| Control | Description |
 | --- | --- |
-| **Spawn panel** | Pick any infantry, vehicle, aircraft or building and click the map to place it for free, for any owner. Filter by faction (All, GDI, Nod, Other). Includes buttons for the cheats below. |
-| **Fast construction** | Everything you build takes one second. Each step is still paid for, and queued units wait for a free factory instead of being cancelled. |
-| **Add money** | Gives you 10000 credits. |
+| **Spawn** | Pick any infantry, vehicle, aircraft or building and click the map to place it for free. Choose the owner, quantity (1, 5 or 10) and veterancy (Rookie, Veteran or Elite), and filter by faction (All, GDI, Nod, Other). |
+| **Fast Build** | Everything you build takes one second. Each step is still paid for, and queued units wait for a free factory. |
+| **+10000** | Gives you 10000 credits. |
+| **Reveal Map** | Removes the shroud from the whole map. |
+| **God Mode** | Your units and buildings take no damage. |
+| **Power** | Your power always covers your drain. |
+| **SW Ready** | Your super weapons are kept fully charged. |
+| **Unlock All** | Removes tech level and prerequisite limits, so everything your side owns can be built. |
+| **Heal Sel / Elite Sel / Delete Sel** | Heals, promotes to elite or removes the selected objects. |
 
-Cheats change the game on your machine only, so they are disabled in multiplayer.
+Switches that are on are lit in the panel. Cheats change the game on your machine
+only, so they are disabled in multiplayer.
 
-![Spawn panel on the Vehicles tab with Fast Build on](screenshots/spawn-panel.jpg)
-<p align="center"><i>Spawn panel (F5): pick a unit, choose owner and quantity, click the map.</i></p>
+![Spawn panel with Elite veterancy, spawning for Nod](screenshots/spawn-panel.jpg)
+<p align="center"><i>Spawn panel (F5): owner, quantity, veterancy, faction filter and cheat buttons.</i></p>
 
-![Spawn panel on the Buildings tab](screenshots/spawn-buildings.jpg)
-<p align="center"><i>Every building is available too, with Fast Build and +10000 Credits buttons at the bottom.</i></p>
+![Spawn panel filtered to Nod vehicles with Unlock All on](screenshots/spawn-buildings.jpg)
+<p align="center"><i>Faction filter set to Nod; with Unlock All on, the sidebar offers the whole tech tree.</i></p>
 
 ## Default keys
 
@@ -47,6 +57,7 @@ Cheats change the game on your machine only, so they are disabled in multiplayer
 | --- | --- | --- |
 | A | Attack move | `AttackMove=65` |
 | S | Stop | `StopObject=83` |
+| Shift / Q (hold) | Queue orders | built in |
 | F5 | Spawn panel | `SpawnPanel=116` |
 | F6 | Fast construction on/off | `FastBuild=117` |
 | F7 | +10000 credits | `AddMoney=118` |
@@ -60,8 +71,9 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 1. Install Tiberian Sun from Command & Conquer The Ultimate Collection on Steam or the EA App.
 2. Back up the `Game.exe` in the Tiberian Sun folder.
 3. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
-   and extract it into the Tiberian Sun folder.
-4. Turn on the modern mouse in `SUN.INI` and add the keys to `KEYBOARD.INI`:
+   and extract it into the Tiberian Sun folder. It contains `Game.exe` and `Language.dll`;
+   both are needed.
+4. Turn on **Modern Mouse** in Options → Game Controls (or `ModernMouse=yes` in `SUN.INI`) and add the keys to `KEYBOARD.INI`:
 
 ```ini
 ; SUN.INI

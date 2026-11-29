@@ -251,11 +251,13 @@ BEGIN
     CONTROL         "Sidebar Text",IDC_SIDEBAR_TEXT,"Button",BS_AUTOCHECKBOX | 
                     BS_FLAT,22,94,119,10
     CONTROL         "Target Lines",IDC_TARGET_LINES,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,22,112,119,10
+                    BS_FLAT,22,105,119,10
     CONTROL         "Tooltips",IDC_TOOLTIPS,"Button",BS_AUTOCHECKBOX | 
                     BS_FLAT,147,94,127,10
     CONTROL         "Scroll Coasting",IDC_SCROLL_COASTING,"Button",
-                    BS_AUTOCHECKBOX | BS_FLAT,147,112,127,10
+                    BS_AUTOCHECKBOX | BS_FLAT,147,105,127,10
+    CONTROL         "Modern Mouse",IDC_MODERN_MOUSE,"Button",
+                    BS_AUTOCHECKBOX | BS_FLAT,147,116,127,10
 END
 
 IDD_OPT_CTRL_GAME_SP DIALOG DISCARDABLE  0, 0, 292, 163
@@ -288,13 +290,15 @@ BEGIN
     RTEXT           "Harder",IDC_DIFFICULTY_LABEL,229,78,45,13,
                     SS_CENTERIMAGE | NOT WS_GROUP
     CONTROL         "Cameo Text",IDC_SIDEBAR_TEXT,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,22,103,124,10
+                    BS_FLAT,22,102,124,10
     CONTROL         "Target Lines",IDC_TARGET_LINES,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,22,119,124,10
+                    BS_FLAT,22,113,124,10
     CONTROL         "Tooltips",IDC_TOOLTIPS,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,146,103,128,10
+                    BS_FLAT,146,102,128,10
     CONTROL         "Scroll Coasting",IDC_SCROLL_COASTING,"Button",
-                    BS_AUTOCHECKBOX | BS_FLAT,146,119,128,10
+                    BS_AUTOCHECKBOX | BS_FLAT,146,113,128,10
+    CONTROL         "Modern Mouse",IDC_MODERN_MOUSE,"Button",
+                    BS_AUTOCHECKBOX | BS_FLAT,146,124,128,10
 END
 
 IDD_GAME_SETTINGS_FLAGS DIALOG DISCARDABLE  0, 0, 220, 77
@@ -2102,13 +2106,15 @@ BEGIN
     LTEXT           "Faster",IDC_SCROLL_SPEED_LABEL,226,12,50,15,
                     SS_CENTERIMAGE | NOT WS_GROUP
     CONTROL         "Sidebar Text",IDC_SIDEBAR_TEXT,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,22,63,119,10
+                    BS_FLAT,22,62,119,10
     CONTROL         "Target Lines",IDC_TARGET_LINES,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,22,81,119,10
+                    BS_FLAT,22,73,119,10
     CONTROL         "Tooltips",IDC_TOOLTIPS,"Button",BS_AUTOCHECKBOX | 
-                    BS_FLAT,147,63,129,10
+                    BS_FLAT,147,62,129,10
     CONTROL         "Scroll Coasting",IDC_SCROLL_COASTING,"Button",
-                    BS_AUTOCHECKBOX | BS_FLAT,147,81,129,10
+                    BS_AUTOCHECKBOX | BS_FLAT,147,73,129,10
+    CONTROL         "Modern Mouse",IDC_MODERN_MOUSE,"Button",
+                    BS_AUTOCHECKBOX | BS_FLAT,147,84,129,10
 END
 
 

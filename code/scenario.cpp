@@ -156,6 +156,7 @@
 #include "waypoint.h"
 #include "wonline.h"
 #include "wsproto.h"
+#include "orders.h"
 
 #include "bench.hh"
 
@@ -902,6 +903,8 @@ void Post_Load_Game(void)
 void Clear_Scenario(void)
 {
 	int index;
+
+	AttackMove::Clear();
 
 	Scen->UniqueID = 1000 * 1000;
 

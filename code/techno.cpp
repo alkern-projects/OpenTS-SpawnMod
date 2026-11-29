@@ -131,6 +131,7 @@
 #include "always.h"
 
 #include "techno.h"
+#include "spawn.h"
 
 #include "_bench.h"
 #include "_convert.h"
@@ -4176,7 +4177,8 @@ void TechnoClass::Player_Assign_Mission(MissionType mission, AbstractClass * tar
 	**	Cooerce the movement mission into a queued movement mission if the ALT key was
 	**	held down.
 	*/
-	if (mission == MISSION_MOVE && (Keyboard->Down(Options.KeyQueueMove1) || Keyboard->Down(Options.KeyQueueMove2))) {
+	if (mission == MISSION_MOVE && (Keyboard->Down(Options.KeyQueueMove1) || Keyboard->Down(Options.KeyQueueMove2)
+		|| Keyboard->Down(Options.KeySelect1) || Keyboard->Down(Options.KeySelect2))) {
 		mission = MISSION_QMOVE;
 	}
 
@@ -4867,6 +4869,14 @@ void TechnoClass::Set_Owner(HouseClass * newowner)
  *=============================================================================================*/
 ResultType TechnoClass::Take_Damage(int & damage, int distance, WarheadTypeClass const * warhead, TechnoClass * source, bool forced, bool no_crew)
 {
+	/*
+	**	God mode cheat: the player's objects shrug off all ordinary damage.
+	*/
+	if (CheatGodMode && !forced && damage > 0 && House == PlayerPtr && SpawnPanelClass::Is_Allowed()) {
+		damage = 0;
+		return(RESULT_NONE);
+	}
+
 	bool negative = damage < 0;
 
 	/*

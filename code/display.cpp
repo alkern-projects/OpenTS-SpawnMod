@@ -111,6 +111,7 @@
 #include "cctooltip.h"
 #include "cell.h"
 #include "conquer.h"
+#include "orders.h"
 #include "convert.h"
 #include "data.h"
 #include "dbgprint.h"
@@ -3931,6 +3932,11 @@ void DisplayClass::Serialize(SaveStreamClass & stream)
 void DisplayClass::Active_Click(ObjectClass * object, Cell cell, ActionType action)
 {
 	int index;
+
+	/*
+	**	Any ordinary order replaces an attack move order.
+	*/
+	AttackMove::Forget_Selected();
 
 	PathType waypoint_path = PATH_NONE;
 	char waypoint_id = 0;

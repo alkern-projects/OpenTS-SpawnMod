@@ -132,6 +132,7 @@
 #include "always.h"
 
 #include "house.h"
+#include "spawn.h"
 
 #include "_logic.h"
 #include "_map.h"
@@ -908,6 +909,14 @@ int HouseClass::Can_Build(ObjectTypeClass const * type, bool forced, bool includ
 			pre.Clear();
 		}
 #endif
+
+		/*
+		**	Unlock all cheat: no tech level or prerequisite limits for the player.
+		*/
+		if (CheatUnlockAll && this == PlayerPtr && SpawnPanelClass::Is_Allowed()) {
+			level = 98;
+			pre.Clear();
+		}
 
 		if (((TechnoTypeClass const *)type)->Level > level) return(0);
 
@@ -7815,6 +7824,13 @@ void HouseClass::Recalc_Power_Drain(void)
 			Power += Buildings[i]->Power_Output();
 			Drain += b->Power_Drain();
 		}
+	}
+
+	/*
+	**	Unlimited power cheat: the player's supply always covers the drain.
+	*/
+	if (CheatUnlimitedPower && this == PlayerPtr && SpawnPanelClass::Is_Allowed() && Power < Drain) {
+		Power = Drain;
 	}
 
 	Adjust_House_Power(this);

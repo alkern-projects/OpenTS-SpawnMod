@@ -1007,6 +1007,7 @@
 #define IDC_SIDEBAR_TEXT                1536
 #define IDC_TARGET_LINES                1537
 #define IDC_TOOLTIPS                    1538
+#define IDC_MODERN_MOUSE                1705
 #define IDC_SQUADPAGE                   1543
 #define IDC_SQUADMSG                    1544
 #define IDC_USERCOUNT                   1547
@@ -1108,7 +1109,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        3005
 #define _APS_NEXT_COMMAND_VALUE         40001
-#define _APS_NEXT_CONTROL_VALUE         1705
+#define _APS_NEXT_CONTROL_VALUE         1706
 #define _APS_NEXT_SYMED_VALUE           3105
 #endif
 #endif

@@ -45,6 +45,7 @@
 #include "infantry.h"
 #include "object.h"
 #include "partsys.h"
+#include "orders.h"
 #include "rules.h"
 #include "tactical.h"
 #include "unit.h"
@@ -92,6 +93,8 @@ DynamicVectorClass<AbstractClass *> ObjectsToDelete;
 void Detach_This_From_All(AbstractClass const * target, bool all)
 {
 	int index = 0;
+
+	AttackMove::Forget(target);
 
 	if (Map.PendingObjectPtr == target) {
 		Map.PendingObjectPtr = NULL;

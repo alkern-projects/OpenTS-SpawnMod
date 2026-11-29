@@ -47,6 +47,8 @@
 #include "building.h"
 #include "cell.h"
 #include "conquer.h"
+#include "orders.h"
+#include "spawn.h"
 #include "dbgprint.h"
 #include "goptions.h"
 #include "house.h"
@@ -694,6 +696,14 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 			if (IsMouseDown == false) {
 
 				POINTS pts = MAKEPOINTS(lParam);
+
+				/*
+				**	A click on the spawn panel, or one that places a spawned object, is the
+				**	panel's alone and must not also select or order anything on the map.
+				*/
+				if (SpawnPanel.Wants_Mouse(pts.x, pts.y)) {
+					break;
+				}
 				point.X = pts.x - TacticalRect.X;
 				point.Y = pts.y - TacticalRect.Y;
 
@@ -714,6 +724,23 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 				point.Y = pts.y - TacticalRect.Y;
 
 				Resolve_Point(point, cell, coord, object, fog, shadow);
+
+				/*
+				**	Attack move in campaign and skirmish: the units head for the spot and fight
+				**	what comes in range on the way. Holding a queue key adds the spot after the
+				**	current ones and keeps attack move armed for more clicks.
+				*/
+				if (AttackMoveMode && !IsRubberBand && AttackMove::Is_Allowed()) {
+					bool queued = AttackMove::Is_Queue_Key_Down();
+					AttackMove::Issue(cell, queued);
+					if (!queued) {
+						Map.Set_Attack_Move_Mode(false);
+					}
+					IsMouseDown = false;
+					ReleaseCapture();
+					break;
+				}
+
 				ActionType action = What_Action(cell, object, false);
 
 				/*
@@ -745,6 +772,10 @@ void ScrollClass::Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG
 			if (IsMouseDown == false) {
 
 				POINTS pts = MAKEPOINTS(lParam);
+
+				if (SpawnPanel.Wants_Mouse(pts.x, pts.y)) {
+					break;
+				}
 				point.X = pts.x - TacticalRect.X;
 				point.Y = pts.y - TacticalRect.Y;
 
