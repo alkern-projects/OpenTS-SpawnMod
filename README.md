@@ -68,29 +68,33 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 
 ## Installation
 
-1. Install Tiberian Sun from Command & Conquer The Ultimate Collection on Steam or the EA App.
-2. Back up the `Game.exe` in the Tiberian Sun folder.
-3. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
-   and extract it into the Tiberian Sun folder. It contains `Game.exe` and `Language.dll`;
-   both are needed.
-4. Turn on **Modern Mouse** in Options → Game Controls (or `ModernMouse=yes` in `SUN.INI`) and add the keys to `KEYBOARD.INI`:
+1. Own Tiberian Sun from **Command & Conquer The Ultimate Collection** (Steam or
+   EA App) and run it once.
+2. Open the game folder. On Steam: right click the game → **Manage → Browse local files**.
+3. Back up `Game.exe` and `Language.dll` (copy them into a folder such as `backup`).
+4. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
+   and extract everything into the game folder, replacing the files when asked.
+5. Open `KEYBOARD.INI` in the game folder and add the keys under `[Hotkey]`:
 
-```ini
-; SUN.INI
-[Options]
-ModernMouse=yes
+   ```ini
+   [Hotkey]
+   AttackMove=65
+   SpawnPanel=116
+   FastBuild=117
+   AddMoney=118
+   ```
 
-; KEYBOARD.INI
-[Hotkey]
-AttackMove=65
-SpawnPanel=116
-FastBuild=117
-AddMoney=118
-```
+   If the file has `ToggleAlliance=65`, change it to `ToggleAlliance=0` so A is free.
+6. Start the game from Steam as usual. Tick **Modern Mouse** in
+   **Options → Game Controls** for left click to select and right click to order
+   (or set `ModernMouse=yes` under `[Options]` in `SUN.INI`).
 
-Steam's *Verify integrity of game files* restores the original `Game.exe`;
-extract the zip again afterwards. Saves and multiplayer follow the same rules as
-upstream OpenTS: play only with others running the same build.
+**Uninstall:** put the backed-up `Game.exe` and `Language.dll` back. Steam's
+*Verify integrity of game files* also restores the originals, which removes the
+mod; extract the zip again to reinstall.
+
+Saves and multiplayer follow the same rules as upstream OpenTS: play only with
+others running the same build.
 
 ## Building
 
