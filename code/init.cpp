@@ -5038,7 +5038,7 @@ class AddMoneyCommandClass : public CommandClass
 			if (!SpawnPanelClass::Is_Allowed()) {
 				return;
 			}
-			PlayerPtr->Refund_Money(10000);
+			PlayerPtr->Refund_Money(10000, INCOME_TRIGGER);
 			Cheat_Message("+10000 credits");
 		}
 };

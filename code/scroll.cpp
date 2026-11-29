@@ -265,13 +265,13 @@ static bool Can_Click_Select(ObjectClass * object)
 
 	TechnoClass const * techno = Dynamic_Cast<TechnoClass const *>((AbstractClass const *)object);
 
-	if (techno != NULL && !techno->IsOwnedByPlayer && ((techno->Cloak == CLOAKED && !Map[techno->Center_Coord()].Is_Sensed(PlayerPtr->HeapID)) || techno->TClass->IsInvisible)) {
+	if (techno != NULL && !techno->IsOwnedByPlayer && ((techno->Cloak == CLOAKED && !Map[techno->Center_Coord()].Is_Sensed(PlayerPtr)) || techno->TClass->IsInvisible)) {
 		return(false);
 	}
 
 	if (object->RTTI == RTTI_BUILDING) {
 		BuildingClass * building = (BuildingClass *)object;
-		if (!building->IsOwnedByPlayer && (building->TranslucencyLevel == 15 && !Map[building->Center_Coord()].Is_Sensed(PlayerPtr->HeapID))) {
+		if (!building->IsOwnedByPlayer && (building->TranslucencyLevel == 15 && !Map[building->Center_Coord()].Is_Sensed(PlayerPtr))) {
 			return(false);
 		}
 		if (building->IsFogged) {

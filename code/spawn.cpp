@@ -148,12 +148,12 @@ void Cheat_Execute(int cheat, char * status, size_t size)
 			break;
 
 		case CHEAT_MONEY:
-			PlayerPtr->Refund_Money(MONEY_AMOUNT);
+			PlayerPtr->Refund_Money(MONEY_AMOUNT, INCOME_TRIGGER);
 			std::snprintf(status, size, "+%d credits", MONEY_AMOUNT);
 			break;
 
 		case CHEAT_REVEAL:
-			Map.Reveal_The_Map();
+			Map.Reveal_The_Map(PlayerPtr);
 			std::snprintf(status, size, "Map revealed");
 			break;
 
@@ -539,7 +539,7 @@ bool SpawnPanelClass::Spawn_One(Cell const & cell)
 		if (Veterancy == 2) techno->Veterancy.Set_Elite(true);
 	}
 
-	if (house == PlayerPtr && techno->IsActive && !techno->IsDiscoveredByPlayer) {
+	if (house == PlayerPtr && techno->IsActive && !techno->DiscoveredBy[PlayerPtr]) {
 		techno->Revealed(PlayerPtr);
 	}
 	return(true);
