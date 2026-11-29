@@ -1999,7 +1999,10 @@ void DisplayClass::Mouse_Left_Up(Cell const & cell, bool shadow, ObjectClass * o
 				break;
 
 			case ACTION_GUARD_AREA:
-				Set_Default_Mouse(MOUSE_AREA_GUARD, wsmall);
+				/*
+				**	A real attack move shows the attack cursor; the guard area order keeps its shield.
+				*/
+				Set_Default_Mouse((AttackMoveMode && AttackMove::Is_Allowed()) ? MOUSE_CAN_ATTACK : MOUSE_AREA_GUARD, wsmall);
 				break;
 
 			case ACTION_CHEM_BOMB:
@@ -2131,7 +2134,10 @@ void DisplayClass::Mouse_Left_Up(Cell const & cell, bool shadow, ObjectClass * o
 				break;
 
 			case ACTION_GUARD_AREA:
-				Set_Default_Mouse(MOUSE_AREA_GUARD, wsmall);
+				/*
+				**	A real attack move shows the attack cursor; the guard area order keeps its shield.
+				*/
+				Set_Default_Mouse((AttackMoveMode && AttackMove::Is_Allowed()) ? MOUSE_CAN_ATTACK : MOUSE_AREA_GUARD, wsmall);
 				break;
 
 			case ACTION_CHEM_BOMB:
