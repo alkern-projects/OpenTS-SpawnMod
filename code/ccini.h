@@ -104,6 +104,7 @@ class CCINIClass : public INIClass
 
 		int Load(FileClass & file, bool withdigest, bool loadcomments = false);
 		int Load(Straw & file, bool withdigest, bool loadcomments = false);
+		int Load(Straw & file, bool withdigest, bool loadcomments, char const * source);
 		int Save(FileClass & file, bool withdigest) const;
 		int Save(Pipe & pipe, bool withdigest) const;
 
@@ -166,6 +167,7 @@ class CCINIClass : public INIClass
 		TypeList<TechnoTypeClass *> Get_TechnoType_List(const char * section, const char * entry, TypeList<TechnoTypeClass *> defvalue) const;
 		TypeList<int> Get_House_List(const char * section, const char * entry, TypeList<int> defvalue) const;
 		TargetClass Get_Target(char const * section, char const * entry, TargetClass const & defvalue) const;
+		TechnoTypeClass const * Get_Foot_Type(char const * section, char const * entry, TechnoTypeClass const * defvalue) const;
 		SpeedType Get_SpeedType(char const * section, char const * entry, SpeedType defvalue) const;
 		static TypeList<int> Get_VocType_List(CCINIClass const & ini, const char * section, const char * entry, TypeList<int> defvalue);
 
@@ -266,11 +268,11 @@ inline VocType CCINIClass::Get_VocType(char const * section, char const * entry,
 
 inline TypeList<int> CCINIClass::Get_VocType_List(CCINIClass const & ini, const char * section, const char * entry, TypeList<int> defvalue)
 {
-	char buffer[128];
+	std::string value = ini.Get_String(section, entry);
 
-	if (ini.Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<int> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			VocClass * voc = VocClass_From_Name(token);
 			if (voc != NULL) {

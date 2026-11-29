@@ -189,6 +189,42 @@ MixFileClass::MixFileClass(char const * filename, PKey const * key) :
 }
 
 
+/// <summary>
+/// Moves this mixfile to be searched right after anchor, or before every other mixfile when
+/// anchor is NULL. A non-NULL anchor must be another mixfile that is being searched. A mixfile
+/// that failed to open stays out of the search.
+/// </summary>
+void MixFileClass::Search_After(MixFileClass * anchor)
+{
+	assert(anchor == NULL || (anchor != this && anchor->Is_Valid()));
+
+	if (!Is_Valid()) {
+		return;
+	}
+
+	if (anchor != NULL) {
+		anchor->Link(this);
+	} else {
+		List.Add_Head(this);
+	}
+}
+
+
+/// <summary>
+/// Moves this mixfile to be searched after every other mixfile. A mixfile that failed to open
+/// stays out of the search.
+/// </summary>
+void MixFileClass::Search_Last(void)
+{
+	if (!Is_Valid()) {
+		return;
+	}
+
+	Unlink();
+	List.Add_Tail(this);
+}
+
+
 /***********************************************************************************************
  * MixFileClass::Free -- Uncaches a cached mixfile.                                            *
  *                                                                                             *
@@ -534,7 +570,10 @@ bool MixFileClass::Offset(char const * filename, void ** realptr, MixFileClass *
 	*/
 
 	/// Can't call strupr on a const string.
-	int crc = (CRCEngine()(strupr((char *)filename), strlen(filename))); //Calculate_CRC(strupr((char *)filename), strlen(filename));
+	char filename_upper[_MAX_PATH];
+	strcpy(filename_upper, filename);
+	strupr(filename_upper);
+	int crc = (CRCEngine()(filename_upper, strlen(filename_upper))); //Calculate_CRC(strupr((char *)filename), strlen(filename));
 
 	SubBlock key;
 	key.CRC = crc;

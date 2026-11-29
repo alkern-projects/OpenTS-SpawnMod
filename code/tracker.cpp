@@ -64,7 +64,6 @@ DynamicVectorClass<AbstractClass *> EventActionPtrTracker;
 DynamicVectorClass<AbstractClass *> WaypointPathPtrTracker;
 DynamicVectorClass<AbstractClass *> TeamPtrTracker;
 DynamicVectorClass<AbstractClass *> HousePtrTracker;
-DynamicVectorClass<AbstractClass *> NeuronPtrTracker;
 
 DynamicVectorClass<AbstractClass *> ObjectsToDelete;
 
@@ -103,6 +102,10 @@ void Detach_This_From_All(AbstractClass const * target, bool all)
 	if (Map.PendingObject == target) {
 		Map.PendingObject = NULL;
 		Map.Set_Cursor_Shape(NULL);
+	}
+
+	if (Map.HoverObject == target) {
+		Map.HoverObject = NULL;
 	}
 
 	if (target->RTTI == RTTI_PARTICLESYSTEM && target == GasSystem) {
@@ -196,12 +199,6 @@ void Detach_This_From_All(AbstractClass const * target, bool all)
 				TeamPtrTracker[index]->Detach(target, all);
 			}
 			break;
-
-		case RTTI_NEURON:
-			for (index = 0; index < NeuronPtrTracker.Count(); index++) {
-				NeuronPtrTracker[index]->Detach(target, all);
-			}
-			break;
 	}
 }
 
@@ -223,15 +220,13 @@ void Process_Deferred_Deletion(void)
 					break;
 				}
 			}
-			if (obj->Release()) {
-				if (typeid(BuildingClass) == typeid(*obj)
-				 || typeid(UnitClass) == typeid(*obj)
-				 || typeid(InfantryClass) == typeid(*obj)
-				 || typeid(AircraftClass) == typeid(*obj)) {
-					((ObjectClass *)obj)->IsActive = true;
-				}
-				delete obj;
+			if (typeid(BuildingClass) == typeid(*obj)
+			 || typeid(UnitClass) == typeid(*obj)
+			 || typeid(InfantryClass) == typeid(*obj)
+			 || typeid(AircraftClass) == typeid(*obj)) {
+				((ObjectClass *)obj)->IsActive = true;
 			}
+			delete obj;
 		} else {
 			++index;
 		}

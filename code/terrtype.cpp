@@ -44,7 +44,6 @@
  *   TerrainTypeClass::operator new -- Allocates a terrain type object from special pool.      *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "terrtype.h"
@@ -186,7 +185,7 @@ void TerrainTypeClass::Init(TheaterType theater)
 				/*
 				**	Load in the appropriate object shape data.
 				*/
-				_makepath(fullname, NULL, NULL, terrain->Name(), Theaters[theater].Suffix);
+				_makepath(fullname, NULL, NULL, terrain->Name(), TheaterClass::As_Reference(theater).Suffix);
 				terrain->ImageData = (ShapeSet const *)MFCD::Retrieve(fullname);
 
 			}
@@ -379,13 +378,16 @@ void TerrainTypeClass::Compute_CRC(CRCEngine &crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 	crc(HeapID);
+	crc(Foundation);
+	crc(AnimationRate);
+	crc(AnimationProbability);
+	crc(TiberiumToSpawn);
+	crc(TemperateOccupationBits);
+	crc(SnowOccupationBits);
 	crc(IsWaterBased);
 	crc(IsTiberiumSpawn);
 	crc(IsFlammable);
-	crc(Foundation);
 	crc(IsAnimated);
-	crc(AnimationRate);
-	crc(AnimationProbability);
 }
 
 
@@ -398,9 +400,9 @@ void TerrainTypeClass::Post_Load(void)
 {
 	BASECLASS::Post_Load();
 
-		Fetch_Voxel_Image();
-		Fetch_Normal_Image();
-		Occupy = _OccupyLists[Foundation];
+	Fetch_Voxel_Image();
+	Fetch_Normal_Image();
+	Occupy = _OccupyLists[Foundation];
 }
 
 
@@ -430,18 +432,9 @@ void TerrainTypeClass::Serialize(SaveStreamClass & stream)
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// The save system uses this identifier to know what kind of object to create when the
-/// save file is loaded back in.
-/// </summary>
-/// <param name="retval">Pointer to the buffer to fill in with the class identifier.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no buffer was supplied.</returns>
-HRESULT STDMETHODCALLTYPE TerrainTypeClass::GetClassID(CLSID * retval)
+ClassID TerrainTypeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_TerrainTypeClass;
-	return(S_OK);
+	return(ClassID_TerrainTypeClass);
 }
 
 

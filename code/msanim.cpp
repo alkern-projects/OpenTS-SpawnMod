@@ -19,16 +19,15 @@
 #include "data.h"
 #include "dbgprint.h"
 #include "draw.h"
-#include "dsaudio.h"
+#include "audio/audioengine.h"
 #include "globals.h"
 #include "goptions.h"
 #include "mixfile.h"
 #include "movies.h"
 #include "msfont.h"
-#include "ownrdraw.h"
 #include "pcx.h"
 #include "shapeset.h"
-#include "srfcache.h"
+#include "utf8.h"
 
 #include <algorithm>
 
@@ -599,7 +598,7 @@ MSVQAnim::MSVQAnim(char const * name, Surface * surface, MS_ANIM_LIST * vector, 
 	Done(false)
 {
 	if (name != NULL && surface != NULL) {
-		Movie = Movie_Create(name, surface, Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), int(Options.SoundVolume * 255.0), false);
+		Movie = Movie_Create(name, surface, Rect(0, 0, 0, 0), Rect(0, 0, 0, 0), 255, false);
 		if (Movie != NULL) {
 			Movie->InitialRect = Rect((surface->Get_Width() - 640) / 2, (surface->Get_Height() - 400) / 2, 640, 400);
 			Movie->StretchRect = Rect((HiddenSurface->Get_Width() - 640) / 2, (HiddenSurface->Get_Height() - 400) / 2, 640, 400);
@@ -821,8 +820,7 @@ MSPrintAnim::MSPrintAnim(char const * string, int x, int y, MSFont * font, Rect 
 		char const * str = String;
 		int font_width = Font->Get_Font_Width();
 		while (*str && *str != '\n') {
-			width += Font->Get_Character_Width(*str);
-			str++;
+			width += Font->Get_Character_Width(UTF8::Decode(str));
 		}
 		Offset = (Area.Width - font_width - width) / 2;
 	}
@@ -882,16 +880,16 @@ int MSPrintAnim::Word_Wrap(char * string, MSFont * font, int line_width)
 		int current_width = 0;
 
 		/// Calculate the width of the current line
-		while (current_width < line_width && *char_ptr != '\0' && *char_ptr != '\n' && *char_ptr != '@') {
-			int char_width = font->Get_Character_Width(*char_ptr++);
+		while (current_width < line_width && *char_ptr != '\0' && *char_ptr != '\n') {
+			int char_width = font->Get_Character_Width(UTF8::Decode(char_ptr));
 			current_width += char_width;
 		}
 
 		/// If the line exceeds the available width, backtrack to the last space
 		if (current_width >= line_width) {
 			while (*char_ptr != '\0' && *char_ptr != ' ' && *char_ptr != '\n' && char_ptr != string) {
-				char_ptr--;
-				current_width -= font->Get_Character_Width(*char_ptr);
+				char_ptr = UTF8::Previous(string, char_ptr);
+				current_width -= font->Get_Character_Width(UTF8::Peek(char_ptr));
 			}
 		}
 
@@ -942,22 +940,22 @@ int MSPrintAnim::Word_Wrap(char * string, int length, MSFont * font, int line_wi
 		char *start_ptr = char_ptr;
 
 		/// Calculate the width of the current line
-		while (current_width < line_width && *char_ptr != '\0' && *char_ptr != '\n' && *char_ptr != '@') {
-			int char_width = font->Get_Character_Width(*char_ptr++);
+		while (current_width < line_width && *char_ptr != '\0' && *char_ptr != '\n') {
+			int char_width = font->Get_Character_Width(UTF8::Decode(char_ptr));
 			current_width += char_width;
 		}
 
 		/// If the line exceeds the available width, backtrack to the last space
 		if (current_width >= line_width) {
 			while (*char_ptr != '\0' && *char_ptr != ' ' && *char_ptr != '\n' && char_ptr != start_ptr) {
-				char_ptr--;
-				current_width -= font->Get_Character_Width(*char_ptr);
+				char_ptr = UTF8::Previous(start_ptr, char_ptr);
+				current_width -= font->Get_Character_Width(UTF8::Peek(char_ptr));
 			}
 		}
 
 		if (char_ptr == start_ptr) {
-			while (current_width < line_width && *char_ptr != '\0' && *char_ptr != ' ' && *char_ptr != '\n' && *char_ptr != '@' && *char_ptr != '-') {
-				int char_width = font->Get_Character_Width(*char_ptr++);
+			while (current_width < line_width && *char_ptr != '\0' && *char_ptr != ' ' && *char_ptr != '\n' && *char_ptr != '-') {
+				int char_width = font->Get_Character_Width(UTF8::Decode(char_ptr));
 				current_width += char_width;
 			}
 
@@ -968,8 +966,8 @@ int MSPrintAnim::Word_Wrap(char * string, int length, MSFont * font, int line_wi
 					memmove(char_ptr + 1, char_ptr, strlen(char_ptr) + 1);
 				}
 			} else {
-				char_ptr--;
-				current_width -= font->Get_Character_Width(*char_ptr);
+				char_ptr = UTF8::Previous(start_ptr, char_ptr);
+				current_width -= font->Get_Character_Width(UTF8::Peek(char_ptr));
 				if (blen > 0) {
 					blen--;
 					memmove(char_ptr + 1, char_ptr, strlen(char_ptr) + 1);
@@ -1072,8 +1070,10 @@ bool MSPrintAnim::Advance(Surface * surface, Rect & rect)
 	int x = XPos;
 	int y = YPos;
 
-	for (unsigned char_index = LineStart; char_index <= PrintedCharCount; char_index++) {
-		char ch = String[char_index];
+	for (unsigned char_index = LineStart; char_index <= PrintedCharCount; ) {
+		char const * cursor = String + char_index;
+		char32_t ch = UTF8::Decode(cursor);
+		unsigned next_index = (unsigned)(cursor - String);
 		if (ch == '\0') {
 			CompletionCount++;
 			break;
@@ -1107,6 +1107,7 @@ bool MSPrintAnim::Advance(Surface * surface, Rect & rect)
 			Font->Draw_Character(surface, ch, x, y, (FadeEffect == false || PrintedCharCount - char_index >= 2) ? 2 : (PrintedCharCount - char_index), true);
 			x += Font->Get_Character_Width(ch);
 		}
+		char_index = next_index;
 	}
 
 	rect = Area;
@@ -1129,11 +1130,13 @@ void MSPrintAnim::Redraw(Surface * surface, Rect const * rect)
 		int x = XPos;
 		int y = YPos;
 
-		unsigned printed = Get_Printed_Char_Count();
+		size_t printed = Get_Printed_Char_Count();
 		unsigned end = std::min(printed, strlen(String));
 
-		for (unsigned char_index = LineStart; char_index < end; char_index++) {
-			if (String[char_index] == '\n') {
+		for (unsigned char_index = LineStart; char_index < end; ) {
+			char const * cursor = String + char_index;
+			char32_t ch = UTF8::Decode(cursor);
+			if (ch == '\n') {
 				should_center = Centered;
 				x = XPos;
 				y += Font->Get_Font_Height();
@@ -1148,9 +1151,10 @@ void MSPrintAnim::Redraw(Surface * surface, Rect const * rect)
 					x += Offset;
 					should_center = false;
 				}
-				Font->Draw_Character(surface, String[char_index], x, y, 2, true);
-				x += Font->Get_Character_Width(String[char_index]);
+				Font->Draw_Character(surface, ch, x, y, 2, true);
+				x += Font->Get_Character_Width(ch);
 			}
+			char_index = (unsigned)(cursor - String);
 		}
 	}
 }
@@ -1176,7 +1180,7 @@ bool MSWordAnim::Advance(Surface * surface, Rect & rect)
 	if (LineStart >= strlen(String)) {
 		void const * sample = MFCD::Retrieve("BLEEP1.AUD");
 		if (sample != NULL) {
-			Audio.Play_Sample(sample, 10, int(Options.SoundVolume * 64));
+			AudioEngine.Play_Sample(sample, AUDIO_GROUP_SFX, 64.0f / 255.0f, 10);
 		}
 		return(true);
 	}
@@ -1191,23 +1195,23 @@ bool MSWordAnim::Advance(Surface * surface, Rect & rect)
 		x += Offset;
 	}
 
-	char character = String[LineStart];
-	int line_end_index = LineStart + 1;
+	char const * cursor = String + LineStart;
+	char32_t character = UTF8::Decode(cursor);
 	while (character != '\n' && character != '\0') {
 		Font->Draw_Character(surface, character, x, LineYPos, PrintedCharCount, false);
 		x += Font->Get_Character_Width(character);
-		character = String[line_end_index++];
+		character = UTF8::Decode(cursor);
 	}
 
 	rect.Set(Area.X, LineYPos, Area.Width, Font->Get_Font_Height());
 
 	if (PrintedCharCount == 2) {
 		LineRect.Set(0, 0, 0, 0);
-		LineStart = line_end_index;
+		LineStart = (unsigned)(cursor - String);
 		if (character == '\n') {
 			void const * sample = MFCD::Retrieve("BLEEP1.AUD");
 			if (sample != NULL) {
-				Audio.Play_Sample(sample, 10, int(Options.SoundVolume * 64));
+				AudioEngine.Play_Sample(sample, AUDIO_GROUP_SFX, 64.0f / 255.0f, 10);
 			}
 			LineYPos += Font->Get_Font_Height();
 		}
@@ -1273,8 +1277,7 @@ int MSPrintAnim::Get_Line_Width(char const * str) const
 {
 	int width = 0;
 	while (*str && *str != '\n') {
-		width += Font->Get_Character_Width(*str);
-		str++;
+		width += Font->Get_Character_Width(UTF8::Decode(str));
 	}
 	return(width);
 }
@@ -1295,195 +1298,21 @@ void MSWordAnim::Redraw(Surface * surface, Rect const * rect)
 
 		unsigned end = LineStart;
 
-		for (unsigned char_index = 0; char_index < end; char_index++) {
-			if (String[char_index] == '\n') {
+		for (unsigned char_index = 0; char_index < end; ) {
+			char const * cursor = String + char_index;
+			char32_t ch = UTF8::Decode(cursor);
+			if (ch == '\n') {
 				x = XPos;
 				y += Font->Get_Font_Height();
 				if (y + Font->Get_Font_Height() >= surface->Get_Height()) {
 					return;
 				}
 			} else {
-				Font->Draw_Character(surface, String[char_index], x, y, 2, true);
-				x += Font->Get_Character_Width(String[char_index]);
+				Font->Draw_Character(surface, ch, x, y, 2, true);
+				x += Font->Get_Character_Width(ch);
 			}
+			char_index = (unsigned)(cursor - String);
 		}
-	}
-}
-
-
-/// <summary>
-/// Creates a captioned button anim within the rectangle specified.
-/// The button pulls its artwork out of the image cache handed over. It starts out
-/// enabled and awaiting its first render.
-/// </summary>
-/// <param name="image_cache">The cache the button pulls its artwork from.</param>
-/// <param name="rect">The screen area the button occupies.</param>
-/// <param name="string">The caption to print on the button.</param>
-/// <param name="height">The artwork height to request from the cache.</param>
-/// <param name="left_cap_width">The width of the left hand end piece.</param>
-/// <param name="right_cap_width">The width of the right hand end piece.</param>
-MSButtonAnim::MSButtonAnim(SurfaceCacheClass * image_cache, Rect const & rect, char const * string, int height, int left_cap_width, int right_cap_width) :
-	MSAnim(rect.X, rect.Y, true),
-	ImageCache(image_cache),
-	Pressed(true),
-	Enabled(true),
-	Area(rect),
-	Height(height),
-	LeftCapWidth(left_cap_width),
-	RightCapWidth(right_cap_width),
-	String(string),
-	NeedsRedraw(true)
-{
-
-}
-
-
-/// <summary>
-/// Destroys the button anim.
-/// </summary>
-MSButtonAnim::~MSButtonAnim(void)
-{
-
-}
-
-
-/// <summary>
-/// Sets the enabled state of the button.
-/// A disabled button draws itself with the grayed artwork and ignores its pressed
-/// state entirely.
-/// </summary>
-void MSButtonAnim::Set_Enabled(bool enabled)
-{
-	if (enabled != Enabled) {
-		Enabled = enabled;
-		NeedsRedraw = true;
-	}
-}
-
-
-/// <summary>
-/// Draws the button whenever its appearance has changed.
-/// The artwork is only rebuilt when the pressed or enabled state has been altered
-/// since the last pass, so an idle button costs nothing.
-/// </summary>
-bool MSButtonAnim::Advance(Surface * surface, Rect & rect)
-{
-	if (Active) {
-		rect.Set(0, 0, 0, 0);
-		if (NeedsRedraw) {
-			if (surface != NULL) {
-				Render(surface);
-				NeedsRedraw = false;
-			}
-		}
-	}
-	return(false);
-}
-
-
-/// <summary>
-/// Draws the button onto the surface specified.
-/// This routine is used when another anim has drawn over the area the button sits in.
-/// </summary>
-/// <param name="rect">The damaged region to draw within, or NULL to draw unconditionally.</param>
-void MSButtonAnim::Redraw(Surface * surface, Rect const * rect)
-{
-	if (Active) {
-		if (rect == NULL || Intersect(*rect, Get_Rect()).Is_Valid()) {
-			if (surface != NULL) {
-				Render(surface);
-				NeedsRedraw = false;
-			}
-		}
-	}
-}
-
-
-/// <summary>
-/// Fetches the screen rectangle this button occupies.
-/// </summary>
-/// <returns>Returns with the bounding rectangle the button was created with.</returns>
-Rect MSButtonAnim::Get_Rect(void) const
-{
-	return(Area);
-}
-
-
-/// <summary>
-/// Draws the button's caption text.
-/// The text shifts down and to the right while the button is showing its depressed
-/// artwork, so that the label appears to sink along with it.
-/// </summary>
-void MSButtonAnim::Draw_Caption(Surface * surface)
-{
-	Rect rect(Area.X, Area.Y, Area.X + Area.Width - 2, Area.Y + Area.Height - 2);
-	if (!Pressed) {
-		rect.X += 3;
-		rect.Y += 6;
-	}
-	OD_Draw_Text_Remap(*surface, String, rect, "dlgsys", ODColorText, 5, 0);
-}
-
-
-/// <summary>
-/// Draws the button artwork onto the surface specified.
-/// The button is assembled from cached artwork pieces chosen to suit its pressed and
-/// enabled states, and the caption is printed on top of the result.
-/// </summary>
-void MSButtonAnim::Render(Surface * surface)
-{
-	char buffer[256];
-
-	char char1 = (Pressed || !Enabled) ? 'u' : 'd'; /// u is for "up", d is for "down"
-	char char2 = Enabled ? 'e' : 'd'; /// e is for "enabled", d is for "disabled"
-
-	sprintf(buffer, "b%c%c_li%02d.pcx", char1, char2, Height);
-	Surface * image = ImageCache->GetSurface(buffer);
-	if (image != NULL) {
-		Rect dr(Area.X, Area.Y, LeftCapWidth, Height);
-		Rect sr(0, 0, dr.Width, dr.Height);
-		surface->Blit_From(dr, *image, sr);
-	}
-
-	sprintf(buffer, "b%c%c_mi%02d.pcx", char1, char2, Height);
-	image = ImageCache->GetSurface(buffer);
-	if (image != NULL) {
-		ImageCache->Draw(Rect(Area.X + LeftCapWidth, Area.Y, Area.Width - RightCapWidth - LeftCapWidth, Height), *surface, *image, 0, 0);
-	}
-
-	sprintf(buffer, "b%c%c_ri%02d.pcx", char1, char2, Height);
-	image = ImageCache->GetSurface(buffer);
-	if (image != NULL) {
-		Rect dr(Area.X + Area.Width - 10, Area.Y, RightCapWidth, Height);
-		Rect sr(0, 0, dr.Width, dr.Height);
-		surface->Blit_From(dr, *image, sr);
-	}
-
-	Draw_Caption(surface);
-}
-
-
-/// <summary>
-/// Flags the button as needing to be drawn again.
-/// This routine is called when something has covered the button. The artwork is not
-/// put back on the spot, but at the next advance.
-/// </summary>
-void MSButtonAnim::Restore(Rect const & rect)
-{
-	NeedsRedraw = true;
-}
-
-
-/// <summary>
-/// Sets the pressed state of the button.
-/// The button picks up the matching artwork the next time it is advanced or redrawn,
-/// not immediately.
-/// </summary>
-void MSButtonAnim::Set_Pressed(bool pressed)
-{
-	if (Pressed != pressed) {
-		Pressed = pressed;
-		NeedsRedraw = true;
 	}
 }
 

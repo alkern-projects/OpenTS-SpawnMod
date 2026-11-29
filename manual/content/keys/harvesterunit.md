@@ -7,14 +7,25 @@ when_omitted:
   value: "none"
 ---
 
-Only the first entry is consulted by the routines that count harvesters: the computer's decision to queue a replacement, the free harvester a unit crate hands a player who owns a refinery and none, the harvester census that spreads a computer house's [weighted patch search](/systems/tiberium/#finding-a-patch) across a field, and the income and truce bookkeeping behind them. The whole list is read in two places: the harvester-truce option shields every listed type from all damage but limpet warheads and keeps it out of every automatic target scan, a human house's included, and recovery from an EMP stun sends any listed vehicle back to harvesting.
+```ini title="rules.ini"
+[General]
+HarvesterUnit=HARV
+```
 
-:::caution[The truce does not keep a vehicle thief off a harvester]
-The test that would refuse the capture cursor is the one place that hands the running vehicle to the check rather than its type, and the two are never equal, so the test can never match. The enter cursor is offered over a harvester whether the option is set or not, and [capture](/systems/capture/) covers what follows.
-:::
+The value is a comma-separated list of UnitType IDs. The list does not make a type harvest: [`Harvester=yes`](/keys/harvester/#scope-unittype) does that, and a harvesting type left off the list still harvests. The list decides which vehicles the engine counts, protects and replaces as harvesters.
 
-The list is separate from [`Harvester=yes`](/keys/harvester/#scope-unittype): a type not named here still harvests, it is simply invisible to those counts.
+Every listed type counts as a harvester in these places:
 
-:::danger[The list must not be empty]
-Every one of those routines reads the first entry without checking that the list has one.
-:::
+- A computer house whose IQ reaches the [`Harvester`](/keys/harvester/#scope-global-rules) level queues a replacement harvester when it owns too few listed harvesters for its refineries. That page lists the other conditions.
+- A computer house judges whether it can still earn money partly from whether it owns a listed harvester.
+- While a computer house has a listed type on order, some production modes hold back its infantry and aircraft, as described under [`AIAlternateProductionCreditCutoff`](/keys/aialternateproductioncreditcutoff/).
+- In skirmish and multiplayer games, the number of listed harvesters a house owns weights a computer house's [search for a Tiberium patch](/systems/tiberium/#finding-a-patch).
+- A unit crate gives a free harvester to a house that owns a refinery and no listed harvester.
+
+When the engine must price, queue or hand out one harvester, it takes the first entry that the country the house [acts as](/keys/actslike/) may own. When that country may own none of them, it takes the first entry.
+
+The [harvester truce](/keys/harvesterimmune/) protects exactly the listed types, and also leaves them out of the multiplayer defeat test. Its page lists what the truce protects them from.
+
+A listed vehicle recovering from an EMP stun goes back to harvesting unless it was unloading. This happens with or without the truce.
+
+With an empty list, a computer house always judges that it can still earn, so it never sells its base to buy a harvester it cannot name.

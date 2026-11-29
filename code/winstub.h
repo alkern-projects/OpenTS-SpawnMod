@@ -18,7 +18,8 @@
 class Surface;
 class PaletteClass;
 
-void Create_Main_Window ( HINSTANCE instance , int command_show , int width , int height);
+void Focus_Loss(void);
+void Focus_Restore(void);
 
 void Load_Title_Screen(char const * name, Surface * surface, PaletteClass * palette);
 

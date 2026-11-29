@@ -115,13 +115,13 @@ class SidebarClass : public PowerClass
 		virtual void Reposition_Sidebar(void) override;
 		virtual char const * Help_Text(int id) override;
 
-		void Zoom_Mode_Control(void);
 		bool Abandon_Production(RTTIType type, FactoryClass * factory);
 		bool Activate(int control);
 		bool Add(RTTIType type, int ID);
 		bool Sidebar_Click(KeyNumType & input, int x, int y);
 		void Recalc(void);
 		bool Factory_Link(FactoryClass * factory, RTTIType type, int id);
+		bool Is_On_Sidebar(RTTIType type, int id) const;
 
 		int Max_Visible(void);
 
@@ -167,6 +167,7 @@ class SidebarClass : public PowerClass
 				void Init_Clear(void);
 				void Init_IO(int id);
 				bool Recalc(void);
+				void Sort(void);
 				void Activate(void);
 				void Deactivate(void);
 				void Flag_To_Redraw(void);
@@ -184,7 +185,7 @@ class SidebarClass : public PowerClass
 					OBJECT_HEIGHT=51,				// Pixel height of each buildable object.
 					OBJECT_WIDTH=64,				// Pixel width of each buildable object.
 					MAX_VISIBLE=4,					// Number of object slots visible at any one time.
-					MAX_SLOTS=60,					/// Maximum number of object slots at any resolution.
+					MAX_SLOTS=60,					// Maximum number of object slots at any resolution.
 					SCROLL_RATE=OBJECT_HEIGHT,		// The pixel jump while scrolling (larger is faster).
 					UP_X_OFFSET=5,					// Scroll up arrow coordinates.
 					UP_Y_OFFSET=25,					/// Y offset of the scroll arrows below the last object slot.
@@ -230,6 +231,12 @@ class SidebarClass : public PowerClass
 				**	will be true.
 				*/
 				bool IsToRedraw;
+
+				/*
+				 * If the entries this strip holds have changed since it was last put in order,
+				 * then this flag will be true.
+				 */
+				bool IsToSort;
 
 				/*
 				**	If construction is in progress (no other objects in this strip can
@@ -314,7 +321,7 @@ class SidebarClass : public PowerClass
 						return(BuildableID != other.BuildableID || BuildableType != other.BuildableType);
 					}
 
-					/// Carries the sidebar slot to or from a save game.
+					// Carries the sidebar slot to or from a save game.
 					template<typename S>
 					void Serialize(S & stream)
 					{

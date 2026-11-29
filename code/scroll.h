@@ -34,6 +34,8 @@
 
 #include "tab.h"
 
+struct WindowEvent;
+
 
 class ScrollClass: public TabClass
 {
@@ -48,9 +50,9 @@ class ScrollClass: public TabClass
 
 	private:
 		/*
-		**	Scroll speed is regulated by this count down timer. When this value reaches zero,
-		**	scroll the map in the direction required and reset this timer.
-		*/
+		 * The inertia ramp climbs or decays a step each time this count down timer reaches
+		 * zero. The scroll distance itself is paced off the clock, not off this.
+		 */
 		static CDTimerClass<SystemTimerClass> Counter;
 
 		/*
@@ -80,12 +82,6 @@ class ScrollClass: public TabClass
 		bool IsDragOperation;
 
 		/*
-		 * If the map is allowed to scroll when the mouse rests against the edge of the
-		 * tactical view, then this flag will be true.
-		 */
-		bool IsEdgeScrollAllowed;
-
-		/*
 		 * If a mouse button is being held down over the tactical map, then this flag will
 		 * be true. While it is set the map hands movement to the held button's own handler
 		 * rather than tracking the cursor, and it reports itself as scrolling.
@@ -108,7 +104,7 @@ class ScrollClass: public TabClass
 
 		ActionType What_Action(Cell const & cell, ObjectClass * object, bool check_fog);
 
-		void Message_Handler(HWND hwnd, UINT & message, UINT & wParam, LONG & lParam);
+		void Handle_Window_Event(WindowEvent const & event);
 
 	protected:
 		virtual void Mouse_Right_Press(Point2D const & point = Point2D()) override;

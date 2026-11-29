@@ -11,7 +11,6 @@
  * disclaimers apply; see LICENSE.md.
  ******************************************************************************/
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "tactical.h"
@@ -43,6 +42,7 @@
 #include "font.h"
 #include "globals.h"
 #include "house.h"
+#include "houstype.h"
 #include "incdec.h"
 #include "inline.h"
 #include "ionblast.h"
@@ -68,6 +68,7 @@
 
 #include "ramp.hh"
 #include "scrspeed.hh"
+#include "side.h"
 
 #include <utility>
 
@@ -98,8 +99,6 @@ DynamicVectorClass<ShadowControlClass *> Tactical::ShadowControls;
 /// </summary>
 Tactical::Tactical(void) :
 	LastAIFrame(-1),
-	field_58(0),
-	field_59(0),
 	TacPixelX(0),
 	TacPixelY(0),
 	LastTacPixelX(0),
@@ -114,7 +113,6 @@ Tactical::Tactical(void) :
 	DesiredTacticalCoord(0,0),
 	IsFirstRender(true),
 	IsToRedraw(false),
-	UnusedBool(false),
 	VisibleCellRect(RECT_NONE),
 	RubberBandStart(0,0),
 	RubberBandEnd(0,0),
@@ -432,10 +430,6 @@ void Tactical::Setup_Trigger_Scroll(Coord const & coord, int speed)
 void Tactical::AI(void)
 {
 	bool coordchanged = false;
-
-	if (Session.Play) {
-		return;
-	}
 
 	if (LastAIFrame != Frame) {
 		if (ScenarioActive) {
@@ -1022,6 +1016,40 @@ void Tactical::Render_Terrain(Rect const & xpanrect, Rect const & ypanrect, bool
 
 
 /// <summary>
+/// Blacks out the parts of the tactical view that the map does not reach.
+/// </summary>
+/// <param name="surface">The composite surface to paint on. It must already be locked.</param>
+void Tactical::Render_Outside_Map(Surface & surface)
+{
+	Point2D minimum;
+	Point2D maximum;
+	Tactical_Position_Limits(minimum, maximum);
+
+	// The box spans everything the view can show across the whole legal scroll range.
+	int left = minimum.X - TacticalRect.Width / 2 - TacPixelX;
+	int right = maximum.X + TacticalRect.Width / 2 - TacPixelX;
+	int top = TacticalRect.Y + minimum.Y - TacticalRect.Height / 2 - TacPixelY;
+	int bottom = TacticalRect.Y + maximum.Y + TacticalRect.Height / 2 - TacPixelY;
+
+	if (left > TacticalRect.X) {
+		surface.Fill_Rect(Rect(TacticalRect.X, TacticalRect.Y, left - TacticalRect.X, TacticalRect.Height), TBLACK);
+	}
+
+	if (right < TacticalRect.X + TacticalRect.Width) {
+		surface.Fill_Rect(Rect(right, TacticalRect.Y, TacticalRect.X + TacticalRect.Width - right, TacticalRect.Height), TBLACK);
+	}
+
+	if (top > TacticalRect.Y) {
+		surface.Fill_Rect(Rect(TacticalRect.X, TacticalRect.Y, TacticalRect.Width, top - TacticalRect.Y), TBLACK);
+	}
+
+	if (bottom < TacticalRect.Y + TacticalRect.Height) {
+		surface.Fill_Rect(Rect(TacticalRect.X, bottom, TacticalRect.Width, TacticalRect.Y + TacticalRect.Height - bottom), TBLACK);
+	}
+}
+
+
+/// <summary>
 /// Renders the tactical map for one display pass.
 /// A frame is assembled from several passes. The pan pass scrolls the cached surfaces, the
 /// background pass rebuilds the terrain layers into them, and the foreground pass draws the
@@ -1279,11 +1307,13 @@ void Tactical::Render(Surface & surface, bool fullredraw, int drawpass)
 		for (i = 0; i < CurrentObject.Count(); i++) {
 			ObjectClass * object = CurrentObject[i];
 			if (object->Is_Techno() && ((TechnoClass*)object)->IsSelected) {
-				if (TechnoClass::ActionLines == true && ((TechnoClass*)object)->House->Is_Player_Control()) {
+				if (TechnoClass::ActionLines == true && ((TechnoClass*)object)->House->Is_Player_Commanded()) {
 					((TechnoClass*)object)->Draw_Action_Line();
 				}
 			}
 		}
+
+		Render_Outside_Map(*composite);
 
 		LogicalSurface = savedlogical;
 		composite->Unlock();
@@ -1321,10 +1351,8 @@ void Tactical::Clear_Caption_Text(void)
 
 
 /// <summary>
-/// Draws a line of text across the middle of the tactical view.
-/// This routine paints straight onto the composite surface with GDI, so it does nothing
-/// unless that surface can hand out a device context. It also stays quiet while the map
-/// editor is running.
+/// Draws caption text with a black shadow across the middle of the tactical view.
+/// Its color is drawn from the side-specific ScreenTextColor, or white if none is defined for the player's side.
 /// </summary>
 /// <param name="text">The text to display. A NULL or empty string draws nothing.</param>
 void Tactical::Draw_Screen_Text(char const * text)
@@ -1340,13 +1368,22 @@ void Tactical::Draw_Screen_Text(char const * text)
 		Rect rect = TacticalRect;
 		HDC hdc = surface->GetDC();
 		if (hdc != NULL) {
-			HFONT font = CreateFont(28, 20, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_RASTER_PRECIS, CLIP_DEFAULT_PRECIS, PROOF_QUALITY, FF_SWISS | DEFAULT_PITCH, NULL);
+			HFONT font = CreateFont(48, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_RASTER_PRECIS, CLIP_DEFAULT_PRECIS, PROOF_QUALITY, FF_SWISS | DEFAULT_PITCH, NULL);
 			HGDIOBJ h = SelectObject(hdc, font);
 			Point2D point = Point2D(TacticalRect.Width / 2, TacticalRect.Height / 2);
 			SetBkMode(hdc, TRANSPARENT);
 			SetTextAlign(hdc, TA_CENTER);
-			SetTextColor(hdc, RGB(255, 255, 255));
+			SetTextColor(hdc, RGB(0, 0, 0));
+			TextOut(hdc, rect.X + point.X + 3, rect.Y + point.Y + 3, text, strlen(text));
+
+			RGBClass text_color = SCREEN_TEXT_DEFAULT_COLOR;
+			if (PlayerPtr != nullptr && PlayerPtr->Class->Side != SIDE_NONE) {
+				text_color = Sides[PlayerPtr->Class->Side]->ScreenTextColor;
+			}
+
+			SetTextColor(hdc, RGB(text_color.Get_Red(), text_color.Get_Green(), text_color.Get_Blue()));
 			TextOut(hdc, rect.X + point.X, rect.Y + point.Y, text, strlen(text));
+
 			SelectObject(hdc, h);
 			DeleteObject(font);
 			surface->ReleaseDC(hdc);
@@ -2413,11 +2450,9 @@ Point2D Tactical::Clamp_Pixel_To_Tactical(Point2D const & pixel)
 }
 
 
-/// <summary>
-/// Scrolls the tactical map in the direction specified.
-/// This routine nudges the desired view position rather than the view itself; the tactical
-/// AI eases the view toward it over the frames that follow.
-/// </summary>
+/// <summary>Scrolls the tactical map in the direction specified.
+/// This routine moves the desired view position rather than the view itself; the tactical AI
+/// commits the view to it on its next pass.</summary>
 /// <param name="facing">The direction to scroll the view in.</param>
 /// <param name="distance">The number of pixels to scroll by.</param>
 void Tactical::Scroll_Map(FacingType facing, int distance)
@@ -2449,6 +2484,21 @@ void Tactical::Scroll_Map(FacingType facing, int distance)
 
 
 /// <summary>
+/// Works out the limits a tactical view position may take.
+/// An axis whose playable area is smaller than the view comes back with its maximum below its
+/// minimum.
+/// </summary>
+void Tactical::Tactical_Position_Limits(Point2D & minimum, Point2D & maximum)
+{
+	minimum.X = TacticalRect.Width / 2 - (ISO_TILE_PIXEL_W >> 1) * (Map.PlayRect.Width - 2 * Map.LocalRect.X);
+	maximum.X = minimum.X + ISO_TILE_PIXEL_W * Map.LocalRect.Width - TacticalRect.Width;
+
+	minimum.Y = TacticalRect.Height / 2 + (ISO_TILE_PIXEL_H >> 1) * (Map.PlayRect.Width + 2 * Map.LocalRect.Y - 5);
+	maximum.Y = minimum.Y + ISO_TILE_PIXEL_H * (2 * Map.LocalRect.Height + 9) / 2 - TacticalRect.Height;
+}
+
+
+/// <summary>
 /// Clamps a tactical view position to the limits of the map.
 /// This routine is used by the scroll logic to keep the view from wandering off the edge of
 /// the playable area. The position is adjusted in place.
@@ -2457,27 +2507,33 @@ void Tactical::Scroll_Map(FacingType facing, int distance)
 /// <returns>bool; Did the position have to be pulled back?</returns>
 bool Tactical::Clamp_To_Tactical_Rect(Point2D & pixel)
 {
-	int xmin = TacticalRect.Width / 2 - (ISO_TILE_PIXEL_W >> 1) * (Map.PlayRect.Width - 2 * Map.LocalRect.X);
-	int xmax = xmin + ISO_TILE_PIXEL_W * Map.LocalRect.Width - TacticalRect.Width;
+	Point2D minimum;
+	Point2D maximum;
+	Tactical_Position_Limits(minimum, maximum);
 
-	int ymin = TacticalRect.Height / 2 + (ISO_TILE_PIXEL_H >> 1) * (Map.PlayRect.Width + 2 * Map.LocalRect.Y - 5);
-	int ymax = ymin + ISO_TILE_PIXEL_H * (2 * Map.LocalRect.Height + 9) / 2 - TacticalRect.Height;
+	if (maximum.X < minimum.X) {
+		minimum.X = maximum.X = (minimum.X + maximum.X) / 2;
+	}
+
+	if (maximum.Y < minimum.Y) {
+		minimum.Y = maximum.Y = (minimum.Y + maximum.Y) / 2;
+	}
 
 	bool clamped = false;
 
-	if (pixel.Y < ymin) {
+	if (pixel.Y < minimum.Y) {
 		clamped = true;
-		pixel.Y = ymin;
-	} else if (pixel.Y > ymax) {
-		pixel.Y = ymax;
+		pixel.Y = minimum.Y;
+	} else if (pixel.Y > maximum.Y) {
+		pixel.Y = maximum.Y;
 		clamped = true;
 	}
 
-	if (pixel.X < xmin) {
-		pixel.X = xmin;
+	if (pixel.X < minimum.X) {
+		pixel.X = minimum.X;
 		clamped = true;
-	} else if (pixel.X > xmax) {
-		pixel.X = xmax;
+	} else if (pixel.X > maximum.X) {
+		pixel.X = maximum.X;
 		clamped = true;
 	}
 
@@ -2493,6 +2549,8 @@ bool Tactical::Clamp_To_Tactical_Rect(Point2D & pixel)
  *                                                                                             *
  * INPUT:   cell     -- The cell to examine.                                                   *
  *                                                                                             *
+ *          house    -- The house whose shroud or fog is examined.                             *
+ *                                                                                             *
  * OUTPUT:  Returns with the shadow icon to use. -2= all black.                                *
  *                                                -1= map cell.                                *
  *                                                                                             *
@@ -2503,7 +2561,7 @@ bool Tactical::Clamp_To_Tactical_Rect(Point2D & pixel)
  *   04/04/1994 JLB : Revamped for new shadow icon method.                                     *
  *   04/30/1994 JLB : Converted to member function.                                            *
  *=============================================================================================*/
-int Tactical::Cell_Shadow(Cell const & cell, bool fog)
+int Tactical::Cell_Shadow(Cell const & cell, bool fog, HouseClass const * house)
 {
 	static char const _shadow[1 << FACING_COUNT]={
 		-1,33, 2, 2,34,37, 2, 2,
@@ -2551,9 +2609,9 @@ int Tactical::Cell_Shadow(Cell const & cell, bool fog)
 		/*
 		**	Presume solid black if that is what is here already.
 		*/
-		if (!cellptr->IsFogVisible && !cellptr->IsFogMapped) value = -2;
+		if (!cellptr->IsFogVisible[house] && !cellptr->IsFogMapped[house]) value = -2;
 
-		if (cellptr->IsFogMapped /*&& !cellptr->IsFogVisible*/) {
+		if (cellptr->IsFogMapped[house] /*&& !cellptr->IsFogVisible*/) {
 			/*
 			**	Build an index into the lookup table using all 8 surrounding cells.
 			**	We're mapping a revealed cell and we only care about the existence
@@ -2562,21 +2620,21 @@ int Tactical::Cell_Shadow(Cell const & cell, bool fog)
 			*/
 			Cell c;
 			c = cell + Cell(-1, -1);
-			if (!Map[c].IsFogMapped) index |= 0x40;
+			if (!Map[c].IsFogMapped[house]) index |= 0x40;
 			c = cell + Cell(+0, -1);
-			if (!Map[c].IsFogMapped) index |= 0x80;
+			if (!Map[c].IsFogMapped[house]) index |= 0x80;
 			c = cell + Cell(+1, -1);
-			if (!Map[c].IsFogMapped) index |= 0x01;
+			if (!Map[c].IsFogMapped[house]) index |= 0x01;
 			c = cell + Cell(-1, +0);
-			if (!Map[c].IsFogMapped) index |= 0x20;
+			if (!Map[c].IsFogMapped[house]) index |= 0x20;
 			c = cell + Cell(+1, +0);
-			if (!Map[c].IsFogMapped) index |= 0x02;
+			if (!Map[c].IsFogMapped[house]) index |= 0x02;
 			c = cell + Cell(-1, +1);
-			if (!Map[c].IsFogMapped) index |= 0x10;
+			if (!Map[c].IsFogMapped[house]) index |= 0x10;
 			c = cell + Cell(+0, +1);
-			if (!Map[c].IsFogMapped) index |= 0x08;
+			if (!Map[c].IsFogMapped[house]) index |= 0x08;
 			c = cell + Cell(+1, +1);
-			if (!Map[c].IsFogMapped) index |= 0x04;
+			if (!Map[c].IsFogMapped[house]) index |= 0x04;
 
 			value = _shadow[index];
 		}
@@ -2585,9 +2643,9 @@ int Tactical::Cell_Shadow(Cell const & cell, bool fog)
 		/*
 		**	Presume solid black if that is what is here already.
 		*/
-		if (!cellptr->IsVisible && !cellptr->IsMapped) value = -2;
+		if (!cellptr->IsVisible[house] && !cellptr->IsMapped[house]) value = -2;
 
-		if (cellptr->IsMapped /*&& !cellptr->IsVisible*/) {
+		if (cellptr->IsMapped[house] /*&& !cellptr->IsVisible*/) {
 			/*
 			**	Build an index into the lookup table using all 8 surrounding cells.
 			**	We're mapping a revealed cell and we only care about the existence
@@ -2596,21 +2654,21 @@ int Tactical::Cell_Shadow(Cell const & cell, bool fog)
 			*/
 			Cell c;
 			c = cell + Cell(-1, -1);
-			if (!Map[c].IsMapped) index |= 0x40;
+			if (!Map[c].IsMapped[house]) index |= 0x40;
 			c = cell + Cell(+0, -1);
-			if (!Map[c].IsMapped) index |= 0x80;
+			if (!Map[c].IsMapped[house]) index |= 0x80;
 			c = cell + Cell(+1, -1);
-			if (!Map[c].IsMapped) index |= 0x01;
+			if (!Map[c].IsMapped[house]) index |= 0x01;
 			c = cell + Cell(-1, +0);
-			if (!Map[c].IsMapped) index |= 0x20;
+			if (!Map[c].IsMapped[house]) index |= 0x20;
 			c = cell + Cell(+1, +0);
-			if (!Map[c].IsMapped) index |= 0x02;
+			if (!Map[c].IsMapped[house]) index |= 0x02;
 			c = cell + Cell(-1, +1);
-			if (!Map[c].IsMapped) index |= 0x10;
+			if (!Map[c].IsMapped[house]) index |= 0x10;
 			c = cell + Cell(+0, +1);
-			if (!Map[c].IsMapped) index |= 0x08;
+			if (!Map[c].IsMapped[house]) index |= 0x08;
 			c = cell + Cell(+1, +1);
-			if (!Map[c].IsMapped) index |= 0x04;
+			if (!Map[c].IsMapped[house]) index |= 0x04;
 
 			value = _shadow[index];
 		}
@@ -2672,6 +2730,30 @@ void Tactical::Draw_Render_Hooks(ObjectClass * object, Rect const & cliprect)
 
 
 /// <summary>
+/// Draws the move flashes that belong in the display layer, in the order they started. A
+/// flash is not drawn while a delay between its loops pauses it, or while its type sets
+/// ShouldFogRemove and its cell is fogged.
+/// </summary>
+static void Render_Move_Flashes(LayerType layer)
+{
+	for (MoveFlashClass const & anim : MoveFlashClass::All()) {
+		if (anim.In_Which_Layer() != layer || anim.Is_Delayed()) {
+			continue;
+		}
+
+		if (MainWindow && !Debug_Map && Map.Is_Fogged(anim.Center_Coord()) && anim.Class_Of()->IsShouldFogRemove) {
+			continue;
+		}
+
+		Point2D point;
+		if (TacticalMap->Coord_To_Pixel(anim.Center_Coord(), point)) {
+			anim.Draw_It(point, TacticalRect);
+		}
+	}
+}
+
+
+/// <summary>
 /// Renders every object in each display layer (and, after the ground layer, the overlay sprites
 /// of placed buildings). Each object kind takes a slightly different path: buildings and static
 /// terrain draw only their selection brackets and decorations here (buildings additionally render
@@ -2682,6 +2764,12 @@ void Tactical::Draw_Render_Hooks(ObjectClass * object, Rect const & cliprect)
 void Tactical::Draw_Objects(bool forced)
 {
 	for (int layer = LAYER_FIRST; layer < LAYER_COUNT; layer++) {
+
+		// Move flashes are in no display layer; in the ground layer they go behind the objects.
+		if (layer == LAYER_GROUND) {
+			Render_Move_Flashes((LayerType)layer);
+		}
+
 		for (int index = 0; index < DisplayClass::Layer[layer].Count(); index++) {
 			ObjectClass * obj = DisplayClass::Layer[layer][index];
 			RTTIType rtti = obj->RTTI;
@@ -2756,6 +2844,10 @@ void Tactical::Draw_Objects(bool forced)
 					obj->Draw_Post_Render(pixel, TacticalRect);
 				}
 			}
+		}
+
+		if (layer != LAYER_GROUND) {
+			Render_Move_Flashes((LayerType)layer);
 		}
 
 		if (layer == LAYER_GROUND) {
@@ -3136,7 +3228,7 @@ ObjectClass * Tactical::Get_Selectable_Object(Point2D const & point)
 
 			if (tech != NULL) {
 				if (obj->IsActive && !tech->IsInLimbo) {
-					if (tech->IsOwnedByPlayer || tech->Cloak != CLOAKED || Map[tech->Center_Coord()].Is_Sensed(PlayerPtr->HeapID)) {
+					if (tech->IsOwnedByPlayer || tech->Cloak != CLOAKED || tech->Is_Sensed_By_Player()) {
 						pass = true;
 					}
 				}
@@ -3246,7 +3338,7 @@ void Tactical::Select_These(Rect const & rect, void (*select_callback)(ObjectCla
 				}
 
 				HouseClass * hptr = obj->Owner_HouseClass();
-				if (hptr != NULL && hptr->Is_Player_Control() &&
+				if (hptr != NULL && hptr->Is_Player_Commanded() &&
 					obj->Class_Of()->IsSelectable &&
 					(obj->RTTI != RTTI_BUILDING || force)) {
 					if (obj->Select()) {
@@ -3278,7 +3370,7 @@ void Tactical::Select_These(Rect const & rect, void (*select_callback)(ObjectCla
  *=============================================================================================*/
 void Tactical::Flag_Cell(CellClass & cell)
 {
-	if (Map.DrawFlags == GS_REDRAW_DIRTY && cell.LastRedrawFrame != Frame && cell.IsMapped) {
+	if (Map.DrawFlags == GS_REDRAW_DIRTY && cell.LastRedrawFrame != Frame && cell.IsMapped[PlayerPtr]) {
 		cell.LastRedrawFrame = Frame;
 
 		Coord coord = cell.Cell_Coord();
@@ -3286,7 +3378,7 @@ void Tactical::Flag_Cell(CellClass & cell)
 		Coord ground = Coord(coord.X, coord.Y, 0);
 
 		Point2D pixel;
-		if (cell.IsMapped && cell.IsVisible) {
+		if (cell.IsMapped[PlayerPtr] && cell.IsVisible[PlayerPtr]) {
 			Coord_To_Pixel(ground, pixel);
 		} else {
 			pixel = Coord_To_Pixel_Absolute(ground);
@@ -3327,7 +3419,15 @@ void Tactical::Reset_Dirty_Rectangles(void)
 /// <param name="inshroud">Should the line be drawn through shrouded/unmapped cells?</param>
 void Tactical::Draw_Rally_Points(bool inshroud)
 {
-	static bool _pattern[8] = {
+	static bool _pattern[16] = {
+		true,
+		true,
+		true,
+		true,
+		true,
+		false,
+		false,
+		false,
 		true,
 		true,
 		true,
@@ -3366,9 +3466,7 @@ void Tactical::Draw_Rally_Points(bool inshroud)
 			continue;
 		}
 
-		if (building->Class->ToBuild != RTTI_INFANTRYTYPE &&
-			building->Class->ToBuild != RTTI_UNITTYPE &&
-			building->Class->ToBuild != RTTI_AIRCRAFTTYPE) {
+		if (!building->Is_Move_Override()) {
 			continue;
 		}
 
@@ -3414,7 +3512,15 @@ void Tactical::Draw_Rally_Points(bool inshroud)
 /*
  * Dash pattern for the animated "marching" line that joins the selected waypoint path.
  */
-static bool Draw_WaypointPoint_Line_Style[8] = {
+static bool Draw_WaypointPoint_Line_Style[16] = {
+	true,
+	true,
+	true,
+	true,
+	true,
+	false,
+	false,
+	false,
 	true,
 	true,
 	true,
@@ -3455,7 +3561,7 @@ void Tactical::Draw_Waypoints(bool inshroud)
 	int dashsave3 = dashtable[3];
 
 	ShapeSet const * mouseshapes = (ShapeSet const *)MixFileClass::Retrieve("MOUSE.SHP");
-	int coloridx = (Scen->Theater != THEATER_SNOW) ? LTGREY : BLACK;
+	int coloridx = TheaterClass::As_Reference(Scen->Theater).IsArctic ? BLACK : LTGREY;
 
 	for (PathType path = PATH_FIRST; path < PATH_COUNT; path++) {
 		PlayerPtr->Ensure_Path(path);
@@ -3669,17 +3775,9 @@ bool Tactical::Draw_3D_Line(Coord const & coord1, Coord const & coord2, int colo
 }
 
 
-/// <summary>
-/// Fetches the class identifier of the tactical map.
-/// This routine is used by the persistence system to recognize the object when it is read
-/// back out of a save game.
-/// </summary>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE Tactical::GetClassID(CLSID * retval)
+ClassID Tactical::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_TacticalMapClass;
-	return(S_OK);
+	return(ClassID_TacticalMapClass);
 }
 
 
@@ -3693,8 +3791,6 @@ void Tactical::Serialize(SaveStreamClass & stream)
 
 	stream.Serialize(ScreenText);
 	stream.Serialize(LastAIFrame);
-	stream.Serialize(field_58);
-	stream.Serialize(field_59);
 	stream.Serialize(TacPixelX);
 	stream.Serialize(TacPixelY);
 	stream.Serialize(LastTacPixelX);
@@ -3711,7 +3807,6 @@ void Tactical::Serialize(SaveStreamClass & stream)
 	stream.Serialize(DesiredTacticalCoord);
 	stream.Serialize(IsFirstRender);
 	stream.Serialize(IsToRedraw);
-	stream.Serialize(UnusedBool);
 	stream.Serialize(VisibleCellRect);
 	stream.Serialize(RubberBandStart);
 	stream.Serialize(RubberBandEnd);

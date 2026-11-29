@@ -1,10 +1,10 @@
 ---
 key: GDIWallDefense
-summary: The fixed part of the cap on wall tower and base defense pairs a computer house named "GDI" appends after planning its perimeter wall.
-see_also: ["system:ai-base-building"]
+summary: Seeds the first side's AIWallDefense.
+see_also: [AIWallDefense, "system:ai-base-building"]
 when_omitted:
-  kind: value
-  value: "6"
+  kind: computed
+  note: The first side keeps the AIWallDefense its section sets, or 0 when it sets none.
 ---
 
-Only a house whose country name is "GDI" appends those pairs at all, and [Walls and gates](/systems/ai-base-building/#walls-and-gates) gives the full expression this value enters. The cap binds only once the wall is long enough to ask for more pairs than it allows.
+The value becomes the [`AIWallDefense`](/keys/aiwalldefense/) of the first side in the rules' [`[Sides]`](/formats/rules-registries/) list, in each rules file that sets this key. An `AIWallDefense=` in that side's own section of the same file overrides it. A file that omits this key leaves the side's value alone. No key seeds this value for any other side, and nothing else reads this key.

@@ -40,7 +40,6 @@
  *   ActionChoiceClass::Draw_It -- Display the action choice as part of a list box.            *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "taction.h"
@@ -51,6 +50,7 @@
 #include "_tactica.h"
 #include "_weapon.h"
 #include "anim.h"
+#include "savemgr.h"
 #include "blight.h"
 #include "building.h"
 #include "builtype.h"
@@ -75,6 +75,7 @@
 #include "rules.h"
 #include "savestream.h"
 #include "scenario.h"
+#include "scheme.h"
 #include "session.h"
 #include "sun.h"
 #include "super.h"
@@ -89,6 +90,7 @@
 #include "tracker.h"
 #include "trigger.h"
 #include "trigtype.h"
+#include "tutorial.h"
 #include "vanim.h"
 #include "vector.h"
 #include "velocity.h"
@@ -101,7 +103,10 @@
 #include "draw.hh"
 #include "need.hh"
 
+#include <chrono>
 #include <cstdio>
+#include <limits>
+#include <thread>
 
 DynamicVectorClass<TActionClass *> Actions;
 
@@ -216,7 +221,20 @@ static const struct {
 	{"Disable Speech", "Disables EVA speech."},
 	{"Enable Speech", "Enables EVA speech."},
 	{"Set Group ID...", "Sets the group ID of the attached object."},
-	{"Talk Bubble...", "Displays talk bubble over unit"}
+	{"Talk Bubble...", "Displays talk bubble over unit"},
+	{"Give Credits...", "Gives or removes credits from the specified house. A positive amount gives money, a negative amount subtracts it."},
+	{"Enable Short Game", "Turns the short game rule on: a house is defeated once it has no structures and no base unit left."},
+	{"Disable Short Game", "Turns the short game rule off: a house is defeated only once it has nothing left."},
+	{"Create Building At...", "Places a building of the specified type for the specified house at the waypoint. Forced placement ignores the placement rules."},
+	{"Destroy all of...", "Kills everything of the specified house and marks it as defeated."},
+	{"Make Elite", "All objects attached to this trigger are promoted to elite status."},
+	{"Enable Ally Reveal", "Turns ally reveal on, so allied players see the terrain each other reveals."},
+	{"Disable Ally Reveal", "Turns ally reveal off, so allied players no longer see the terrain each other reveals."},
+	{"Create Autosave", "Saves the game once the current frame has finished."},
+	{"Delete Attached Objects", "Removes every object attached to this trigger from the map silently, without destroying it."},
+	{"All Assign Mission...", "Gives every infantry, vehicle and aircraft of the trigger's house the specified mission."},
+	{"Make Ally (One-Way)...", "Cause this trigger's house to ally with the specified house, without the reverse alliance."},
+	{"Make Enemy (One-Way)...", "Cause this trigger's house to declare war on the specified house."}
 };
 #endif
 
@@ -641,6 +659,19 @@ bool TActionClass::operator() (HouseClass * house, ObjectClass * object, Trigger
 		INVOKE(ENABLE_SPEECH);
 		INVOKE(SET_GROUP_ID);
 		INVOKE(TALK_BUBBLE);
+		INVOKE(GIVE_CREDITS);
+		INVOKE(ENABLE_SHORT_GAME);
+		INVOKE(DISABLE_SHORT_GAME);
+		INVOKE(CREATE_BUILDING_AT);
+		INVOKE(HOUSE_DESTROY_ALL);
+		INVOKE(MAKE_ELITE);
+		INVOKE(ENABLE_ALLY_REVEAL);
+		INVOKE(DISABLE_ALLY_REVEAL);
+		INVOKE(CREATE_AUTOSAVE);
+		INVOKE(DELETE_OBJECT);
+		INVOKE(ALL_ASSIGN_MISSION);
+		INVOKE(MAKE_ALLY_ONE_WAY);
+		INVOKE(MAKE_ENEMY_ONE_WAY);
 
 		/*
 		**	Do no action at all.
@@ -835,7 +866,7 @@ bool TActionClass::TAction_WAKEUP_ALL_HARMLESS(HouseClass * house, ObjectClass *
 /// </summary>
 bool TActionClass::TAction_WAKEUP_GROUP(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	for (int index = 0; index < Technos.Count(); index++) {
+	for (int index = 0; index < Feet.Count(); index++) {
 		FootClass * foot = Feet[index];
 		if (foot->Group == Data.Value &&
 				(foot->Mission == MISSION_SLEEP || foot->Mission == MISSION_HARMLESS) &&
@@ -1062,6 +1093,11 @@ bool TActionClass::TAction_CHANGE_HOUSE(HouseClass * , ObjectClass * , TriggerCl
 {
 	bool success = false;
 
+	HouseClass * newowner = House_From_HousesType(Data.House);
+	if (newowner == NULL) {
+		return(false);
+	}
+
 	for (int index = 0; index < Technos.Count(); index++) {
 		TechnoClass * techno = Technos[index];
 		if (techno->IsActive &&
@@ -1070,7 +1106,7 @@ bool TActionClass::TAction_CHANGE_HOUSE(HouseClass * , ObjectClass * , TriggerCl
 				techno->Tag != NULL &&
 				techno->Tag->Is_Trigger_Attached(trig)) {
 
-			techno->Captured(House_From_HousesType(Data.House));
+			techno->Captured(newowner);
 			success = true;
 		}
 	}
@@ -1080,8 +1116,7 @@ bool TActionClass::TAction_CHANGE_HOUSE(HouseClass * , ObjectClass * , TriggerCl
 
 /// <summary>
 /// Assigns the triggering object to a numbered group.
-/// This routine handles the trigger action that drops an object into one of the player's
-/// team hotkey groups. Anything that is not a techno is quietly ignored.
+/// Anything that is not a techno is ignored.
 /// </summary>
 /// <param name="object">The object that sprung the trigger.</param>
 bool TActionClass::TAction_SET_GROUP_ID(HouseClass * , ObjectClass * object, TriggerClass *, Cell const & )
@@ -1105,6 +1140,9 @@ bool TActionClass::TAction_ALL_CHANGE_HOUSE(HouseClass * house, ObjectClass * , 
 	bool retval = false;
 
 	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr == NULL) {
+		return(false);
+	}
 
 	for (int index = 0; index < Technos.Count(); index++) {
 		if (Technos[index]->House == house) {
@@ -1119,15 +1157,24 @@ bool TActionClass::TAction_ALL_CHANGE_HOUSE(HouseClass * house, ObjectClass * , 
 
 /// <summary>
 /// Displays a line of tutorial text to the player.
-/// This routine handles the trigger action that posts a message onto the tactical map. The
-/// message expires after the message delay specified in the rules.
+/// TriggerRect.X picks the color by its position in [Colors], and an unknown position uses
+/// the local player's color. A positive TriggerRect.Y sets the display time in seconds;
+/// otherwise the message uses the rules' message delay.
 /// </summary>
 bool TActionClass::TAction_TEXT_TRIGGER(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	/*
-	**	Display a text message overlayed onto the tactical map.
-	*/
-	Session.Messages.Add_Message(NULL, 0, TutorialText[Data.Value], 0, TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW), Rule->MessageDelay * TICKS_PER_MINUTE);
+	int duration = Rule->MessageDelay * TICKS_PER_MINUTE;
+	if (TriggerRect.Y > 0) {
+		// The message list adds the timeout to TickCount as an int, so leave room for that sum.
+		duration = std::min(TriggerRect.Y, std::numeric_limits<int>::max() / 2 / TIMER_SECOND) * TIMER_SECOND;
+	}
+
+	int color = TriggerRect.X * 2;
+	if (color < 0 || color >= ColorSchemes.Count()) {
+		color = PlayerPtr->Scheme;
+	}
+
+	Session.Messages.Add_Message(NULL, 0, TutorialText.Fetch(Data.Value), color, TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW), duration);
 	return(true);
 }
 
@@ -1139,8 +1186,8 @@ bool TActionClass::TAction_TEXT_TRIGGER(HouseClass * , ObjectClass * , TriggerCl
 /// </summary>
 bool TActionClass::TAction_MAKE_ALLY(HouseClass * house, ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		HouseClass * house2 = House_From_HousesType(Data.House);
+	HouseClass * house2 = House_From_HousesType(Data.House);
+	if (house2 != NULL) {
 		house->Make_Ally(house2);
 		house2->Make_Ally(house);
 	}
@@ -1155,8 +1202,8 @@ bool TActionClass::TAction_MAKE_ALLY(HouseClass * house, ObjectClass * , Trigger
 /// </summary>
 bool TActionClass::TAction_MAKE_ENEMY(HouseClass * house, ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		HouseClass * house2 = House_From_HousesType(Data.House);
+	HouseClass * house2 = House_From_HousesType(Data.House);
+	if (house2 != NULL) {
 		house->Make_Enemy(house2);
 		house2->Make_Enemy(house);
 	}
@@ -1238,17 +1285,18 @@ bool TActionClass::TAction_CLEAR_GLOBAL(HouseClass * , ObjectClass * , TriggerCl
 
 
 /// <summary>
-/// Reveals the map around a waypoint.
-/// This routine handles the trigger action that uncovers a patch of terrain for the player.
-/// The radius comes from the rules file, and nothing is revealed once the player has already
-/// been granted full vision.
+/// Reveals the map around a waypoint to every player who has not already been granted full
+/// vision. The radius comes from the rules file.
 /// </summary>
 bool TActionClass::TAction_REVEAL_SOME(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	if (!PlayerPtr->IsVisionary) {
-		Cell waypoint = Scen->Get_Waypoint_Cell(Data.Value);
-		int height = Map[waypoint].Height + ((Map[waypoint].IsUnderBridge || Map[waypoint].WasUnderBridge) ? BRIDGE_CELL_HEIGHT : 0);
-		Map.Sight_From(Coord(waypoint - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), Rule->RevealTriggerRadius, PlayerPtr, false ,false, false, true);
+	Cell waypoint = Scen->Get_Waypoint_Cell(Data.Value);
+	int height = Map[waypoint].Height + ((Map[waypoint].IsUnderBridge || Map[waypoint].WasUnderBridge) ? BRIDGE_CELL_HEIGHT : 0);
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * house = Houses[index];
+		if (house->Is_Player_View() && !house->IsVisionary) {
+			Map.Sight_From(Coord(waypoint - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), Rule->RevealTriggerRadius, house, false ,false, false, true);
+		}
 	}
 	return(true);
 }
@@ -1268,14 +1316,16 @@ bool TActionClass::TAction_REDUCE_TIBERIUM(HouseClass * , ObjectClass * , Trigge
 
 
 /// <summary>
-/// Reveals the movement zone that a waypoint sits in.
-/// This routine handles the trigger action that uncovers a whole landmass at once, leaving
-/// terrain the player cannot drive to still shrouded.
+/// Reveals the movement zone that a waypoint sits in to every player who has not already
+/// been granted full vision, leaving terrain that cannot be driven to still shrouded.
 /// </summary>
 bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	if (!PlayerPtr->IsVisionary) {
-		int zone = Map.Get_Cell_Zone(Scen->Get_Waypoint_Cell(Data.Value), MZONE_CRUSHER);
+	int zone = Map.Get_Cell_Zone(Scen->Get_Waypoint_Cell(Data.Value), MZONE_CRUSHER);
+
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * house = Houses[index];
+		if (!house->Is_Player_View() || house->IsVisionary) continue;
 
 		Map.Reset_Local_Iterator();
 		CellClass *cellptr = Map.Local_Iterate();
@@ -1283,7 +1333,7 @@ bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerCla
 		while (cellptr) {
 			if (Map.Get_Cell_Zone(cellptr->CellID, MZONE_CRUSHER) == zone) {
 				int height = cellptr->Height/2;
-				Map.Sight_From(Coord(cellptr->CellID - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), 2, PlayerPtr, false, false, false, true);
+				Map.Sight_From(Coord(cellptr->CellID - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), 2, house, false, false, false, true);
 			}
 			cellptr = Map.Local_Iterate();
 		}
@@ -1294,24 +1344,27 @@ bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerCla
 
 
 /// <summary>
-/// Reveals the entire map to the player.
-/// This routine handles the trigger action that lifts the shroud everywhere. The player is
-/// marked as visionary so that the later reveal actions know there is nothing left to
-/// uncover.
+/// Reveals the entire map to every player and marks each as visionary, so that the later
+/// reveal actions know there is nothing left to uncover for them.
 /// </summary>
 bool TActionClass::TAction_REVEAL_ALL(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	if (!PlayerPtr->IsVisionary) {
-		PlayerPtr->IsVisionary = true;
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * house = Houses[index];
+		if (!house->Is_Player_View() || house->IsVisionary) continue;
+
+		house->IsVisionary = true;
 
 		Map.Reset_Iterator();
 		CellClass *cellptr = Map.Iterate();
 
 		while (cellptr) {
-			Map.Map_Cell(cellptr->CellID, PlayerPtr);
+			Map.Map_Cell(cellptr->CellID, house);
 			cellptr = Map.Iterate();
 		}
-		Map.Flag_To_Redraw(GS_REDRAW_TACTICAL);
+		if (house == PlayerPtr) {
+			Map.Flag_To_Redraw(GS_REDRAW_TACTICAL);
+		}
 	}
 	return(true);
 }
@@ -1440,11 +1493,13 @@ bool TActionClass::TAction_PLAY_SOUND_RANDOM(HouseClass * , ObjectClass * , Trig
 	for (int index = 0; index < WAYPT_COUNT; index++) {
 		if (Scen->Is_Valid_Waypoint(index)) {
 			list[count++] = Scen->Get_Waypoint_Cell(index);
-			if (count == sizeof(list)) break;
+			if (count == ARRAY_SIZE(list)) break;
 		}
 	}
 
-	Sound_Effect(Data.Sound, Coord(list[Random_Pick(0, count-1)]));
+	if (count > 0) {
+		Sound_Effect(Data.Sound, Coord(list[Random_Pick(0, count-1)]));
+	}
 	return(true);
 }
 
@@ -1452,11 +1507,12 @@ bool TActionClass::TAction_PLAY_SOUND_RANDOM(HouseClass * , ObjectClass * , Trig
 /// <summary>
 /// Plays a sound effect at the trigger's waypoint.
 /// The sound is positioned on the map, so the player hears it only while the view is
-/// somewhere near the waypoint.
+/// somewhere near the waypoint. A looping sound stays at the waypoint, follows the
+/// view in and out of range, and travels with a save.
 /// </summary>
 bool TActionClass::TAction_PLAY_SOUND_AT(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	Sound_Effect(Data.Sound, Scen->Get_Waypoint_Coord(EffectLocation));
+	Static_Sound(Data.Sound, Scen->Get_Waypoint_Coord(EffectLocation), STATIC_SOUND_TRIGGER);
 	return(true);
 }
 
@@ -1545,7 +1601,7 @@ bool TActionClass::TAction_DZ(HouseClass * , ObjectClass * , TriggerClass * , Ce
 /// </summary>
 bool TActionClass::TAction_WIN(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	if (Data.House == PlayerPtr->Class->House) {
+	if (House_Matches(PlayerPtr, Data.House)) {
 		PlayerPtr->Flag_To_Win();
 	} else {
 		PlayerPtr->Flag_To_Lose();
@@ -1561,7 +1617,7 @@ bool TActionClass::TAction_WIN(HouseClass * , ObjectClass * , TriggerClass * , C
 /// </summary>
 bool TActionClass::TAction_LOSE(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	if (Data.House != PlayerPtr->Class->House) {
+	if (!House_Matches(PlayerPtr, Data.House)) {
 		PlayerPtr->Flag_To_Win();
 	} else {
 		PlayerPtr->Flag_To_Lose();
@@ -1577,8 +1633,9 @@ bool TActionClass::TAction_LOSE(HouseClass * , ObjectClass * , TriggerClass * , 
 /// </summary>
 bool TActionClass::TAction_BEGIN_PRODUCTION(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		House_From_HousesType(Data.House)->Begin_Production();
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr != NULL) {
+		hptr->Begin_Production();
 	}
 	return(true);
 }
@@ -1591,22 +1648,22 @@ bool TActionClass::TAction_BEGIN_PRODUCTION(HouseClass * , ObjectClass * , Trigg
 /// </summary>
 bool TActionClass::TAction_FIRE_SALE(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		House_From_HousesType(Data.House)->State = STATE_ENDGAME;
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr != NULL) {
+		hptr->State = STATE_ENDGAME;
 	}
 	return(true);
 }
 
 
 /// <summary>
-/// Puts a house on alert.
-/// An alerted house will build and dispatch its autocreate teams, which is how a
-/// computer opponent is woken up part way through a mission.
+/// Sets the named house's legacy alert flag without enabling team creation.
 /// </summary>
 bool TActionClass::TAction_AUTOCREATE(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		House_From_HousesType(Data.House)->IsAlerted = true;
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr != NULL) {
+		hptr->IsAlerted = true;
 	}
 	return(true);
 }
@@ -1737,7 +1794,11 @@ bool TActionClass::TAction_REINFORCEMENTS_SPECIAL(HouseClass * , ObjectClass * ,
 /// </summary>
 bool TActionClass::TAction_ALL_HUNT(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	House_From_HousesType(Data.House)->All_To_Hunt();
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr == NULL) {
+		return(false);
+	}
+	hptr->All_To_Hunt();
 	return(true);
 }
 
@@ -1853,15 +1914,20 @@ bool TActionClass::TAction_PLAY_ANIM(HouseClass * , ObjectClass * , TriggerClass
 /// the damage, the combat animation and the lighting flash, and an EM pulse weapon
 /// throws its pulse as well.
 /// </summary>
+/// <returns>bool; Did the position name a weapon to detonate?</returns>
 bool TActionClass::TAction_DO_EXPLOSION(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
+	WeaponType weapon = Data.Weapon;
+	if ((unsigned)weapon >= (unsigned)Weapons.Count()) {
+		return(false);
+	}
+
 	Cell waypoint = Scen->Get_Waypoint_Cell(EffectLocation);
 	Coord coord = Coord (waypoint);
 	coord.Z = Map.Get_Height_GL(coord);
 	if ( Map[waypoint].IsUnderBridge || Map[waypoint].WasUnderBridge ) {
 		coord.Z += BRIDGE_LEPTON_HEIGHT;
 	}
-	WeaponType weapon = Data.Weapon;
 	int damage = Weapons[weapon]->Attack;
 
 	WeaponTypeClass * ww = Weapons[weapon];
@@ -2003,7 +2069,7 @@ bool TActionClass::TAction_ZOOM_IN(HouseClass * , ObjectClass * , TriggerClass *
 	Map.Flag_To_Redraw();
 	Map.Render();
 
-	Sleep(1000);
+	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 	return(true);
 }
 
@@ -2028,13 +2094,16 @@ bool TActionClass::TAction_ZOOM_OUT(HouseClass * , ObjectClass * , TriggerClass 
 
 
 /// <summary>
-/// Shrouds the entire map once more.
-/// This routine is used to hide the map from the player again, as if it had never been
-/// explored at all.
+/// Shrouds the entire map again for every player, except one who sees the whole map.
 /// </summary>
 bool TActionClass::TAction_RESHROUD(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	Map.Shroud_The_Map();
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * house = Houses[index];
+		if (house->Is_Player_View() && !house->Sees_Whole_Map()) {
+			Map.Shroud_The_Map(house);
+		}
+	}
 	return(true);
 }
 
@@ -2129,7 +2198,7 @@ bool TActionClass::TAction_ENABLE_TRIGGER(HouseClass * , ObjectClass * , Trigger
 {
 	if (Trigger != NULL && Trigger->Is_Enabled_At(Scen->Difficulty)) {
 		for (int index = 0; index < Triggers.Count(); index++) {
-			if (Triggers[index]->Class == Trigger) {
+			if (Triggers[index]->Class == Trigger && !Triggers[index]->Is_Enabled()) {
 				Triggers[index]->Enable();
 			}
 		}
@@ -2271,8 +2340,9 @@ bool TActionClass::TAction_SET_AMBIENT_LIGHT(HouseClass * , ObjectClass * , Trig
 /// </summary>
 bool TActionClass::TAction_BEGIN_AI_TRIGGERS(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		House_From_HousesType(Data.House)->IsAITriggersOn = true;
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr != NULL) {
+		hptr->IsAITriggersOn = true;
 	}
 	return(true);
 }
@@ -2285,8 +2355,9 @@ bool TActionClass::TAction_BEGIN_AI_TRIGGERS(HouseClass * , ObjectClass * , Trig
 /// </summary>
 bool TActionClass::TAction_STOP_AI_TRIGGERS(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
-	if (Data.House != HOUSE_NONE) {
-		House_From_HousesType(Data.House)->IsAITriggersOn = false;
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr != NULL) {
+		hptr->IsAITriggersOn = false;
 	}
 	return(true);
 }
@@ -2435,6 +2506,253 @@ bool TActionClass::TAction_TOGGLE_TRAIN_CARGO(HouseClass * , ObjectClass * , Tri
 	return(true);
 }
 
+
+/// <summary>
+/// Gives credits to the named house, or takes them away when the amount is negative.
+/// </summary>
+/// <returns>bool; Was the amount applied?</returns>
+bool TActionClass::TAction_GIVE_CREDITS(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr == NULL) {
+		return(false);
+	}
+
+	int amount = TriggerRect.X;
+	if (amount >= 0) {
+		if (hptr->Credits > std::numeric_limits<int>::max() - amount) return(false);
+		hptr->Refund_Money(amount, INCOME_TRIGGER);
+	} else {
+		if (amount == std::numeric_limits<int>::min()) return(false);
+		hptr->Spend_Money(-amount);
+	}
+	return(true);
+}
+
+
+/// <summary>
+/// Enables the short game defeat rule.
+/// </summary>
+bool TActionClass::TAction_ENABLE_SHORT_GAME(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	Session.Options.ShortGame = true;
+	return(true);
+}
+
+
+/// <summary>
+/// Disables the short game defeat rule.
+/// </summary>
+bool TActionClass::TAction_DISABLE_SHORT_GAME(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	Session.Options.ShortGame = false;
+	return(true);
+}
+
+
+/// <summary>
+/// Places a building of the named type for the named house at the action's waypoint.
+/// A forced placement ignores the placement rules and skips the build-up; otherwise the
+/// building goes up as though just placed and is refused on ground it cannot occupy.
+/// </summary>
+/// <returns>bool; Was the building placed?</returns>
+bool TActionClass::TAction_CREATE_BUILDING_AT(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	if (!Scen->Is_Valid_Waypoint(EffectLocation)) {
+		return(false);
+	}
+
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	int type = TriggerRect.X;
+	if (hptr == NULL || type < 0 || type >= BuildingTypes.Count()) {
+		return(false);
+	}
+
+	BuildingTypeClass const * btype = BuildingTypes[type];
+	Cell cell = Scen->Get_Waypoint_Cell(EffectLocation);
+
+	if (TriggerRect.Y > 0) {
+		ScenarioInit++;
+		BuildingClass * building = new BuildingClass(btype, hptr);
+		bool placed = building != nullptr && building->Unlimbo(Coord(cell));
+		if (!placed) delete building;
+		ScenarioInit--;
+		return(placed);
+	}
+
+	BuildingClass * building = new BuildingClass(btype, hptr);
+	if (building == nullptr) return(false);
+	building->Assign_Mission(MISSION_CONSTRUCTION);
+	if (!building->Unlimbo(Coord(cell))) {
+		delete building;
+		return(false);
+	}
+	if (building->IsActive) {
+		building->Revealed(hptr);
+		building->IsReadyToCommence = true;
+	}
+	return(true);
+}
+
+
+/// <summary>
+/// Destroys everything the named house owns and marks it defeated.
+/// </summary>
+/// <returns>bool; Is the named house in play?</returns>
+bool TActionClass::TAction_HOUSE_DESTROY_ALL(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	HouseClass * hptr = House_From_HousesType(Data.House);
+	if (hptr == NULL) {
+		return(false);
+	}
+
+	hptr->Blowup_All();
+	hptr->MPlayer_Defeated();
+	return(true);
+}
+
+
+/// <summary>
+/// Promotes every object attached to the trigger to elite.
+/// </summary>
+/// <returns>bool; Was anything promoted?</returns>
+bool TActionClass::TAction_MAKE_ELITE(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
+{
+	bool success = false;
+
+	for (int index = 0; index < Technos.Count(); index++) {
+		TechnoClass * techno = Technos[index];
+		if (techno->IsActive &&
+				techno->IsDown &&
+				!techno->IsInLimbo &&
+				techno->Tag != NULL &&
+				techno->Tag->Is_Trigger_Attached(trig)) {
+
+			techno->Veterancy.Set_Elite(false);
+			success = true;
+		}
+	}
+	return(success);
+}
+
+
+/// <summary>
+/// Lets allied houses see the terrain each other reveals.
+/// </summary>
+bool TActionClass::TAction_ENABLE_ALLY_REVEAL(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	Rule->IsAllyReveal = true;
+	return(true);
+}
+
+
+/// <summary>
+/// Stops allied houses seeing the terrain each other reveals.
+/// </summary>
+bool TActionClass::TAction_DISABLE_ALLY_REVEAL(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	Rule->IsAllyReveal = false;
+	return(true);
+}
+
+
+/// <summary>
+/// Requests an autosave after the frame has finished retiring dead objects.
+/// </summary>
+bool TActionClass::TAction_CREATE_AUTOSAVE(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
+{
+	SaveManager.Autosave.Arm();
+	return(true);
+}
+
+
+/// <summary>
+/// Removes every object attached to the trigger from the map without destroying it.
+/// </summary>
+/// <returns>bool; Was anything removed?</returns>
+bool TActionClass::TAction_DELETE_OBJECT(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
+{
+	bool success = false;
+
+	for (int index = 0; index < Technos.Count(); index++) {
+		TechnoClass * techno = Technos[index];
+		if (techno->IsActive &&
+				techno->IsDown &&
+				!techno->IsInLimbo &&
+				techno->Tag != NULL &&
+				techno->Tag->Is_Trigger_Attached(trig)) {
+
+			techno->Delete_Me();
+			success = true;
+		}
+	}
+	return(success);
+}
+
+
+/// <summary>
+/// Gives every infantry, vehicle and aircraft of the trigger's house the named mission.
+/// </summary>
+/// <returns>bool; Was the mission one the engine knows?</returns>
+bool TActionClass::TAction_ALL_ASSIGN_MISSION(HouseClass * house, ObjectClass * , TriggerClass * , Cell const & )
+{
+	MissionType mission = MissionType(Data.Value);
+	if (house == NULL || mission < MISSION_FIRST || mission >= MISSION_COUNT) {
+		return(false);
+	}
+
+	for (int index = 0; index < Feet.Count(); index++) {
+		FootClass * foot = Feet[index];
+		if (foot->House == house &&
+				foot->Strength > 0 &&
+				foot->IsActive &&
+				foot->IsDown &&
+				!foot->IsInLimbo) {
+
+			foot->Assign_Mission(mission);
+		}
+	}
+	return(true);
+}
+
+
+/// <summary>
+/// Allies the trigger's house with the named house without the reverse alliance, even where
+/// the alliance limits would refuse it.
+/// </summary>
+/// <returns>bool; Is the named house in play?</returns>
+bool TActionClass::TAction_MAKE_ALLY_ONE_WAY(HouseClass * house, ObjectClass * , TriggerClass * , Cell const & )
+{
+	HouseClass * house2 = House_From_HousesType(Data.House);
+	if (house == NULL || house2 == NULL || house2 == house) {
+		return(false);
+	}
+
+	ScenarioInit++;
+	house->Make_Ally(house2);
+	ScenarioInit--;
+	return(true);
+}
+
+
+/// <summary>
+/// Has the trigger's house declare war on the named house. An alliance the named house held
+/// with this one is broken as well, since breaking one is bilateral.
+/// </summary>
+/// <returns>bool; Is the named house in play?</returns>
+bool TActionClass::TAction_MAKE_ENEMY_ONE_WAY(HouseClass * house, ObjectClass * , TriggerClass * , Cell const & )
+{
+	HouseClass * house2 = House_From_HousesType(Data.House);
+	if (house == NULL || house2 == NULL || house2 == house) {
+		return(false);
+	}
+
+	ScenarioInit++;
+	house->Make_Enemy(house2);
+	ScenarioInit--;
+	return(true);
+}
+
 #ifdef _DEBUG
 /***********************************************************************************************
  * Action_From_Name -- retrieves ActionType for given name                                     *
@@ -2521,6 +2839,9 @@ NeedType Action_Needs(TActionType action)
 		case TACTION_ALL_CHANGE_HOUSE:
 		case TACTION_BEGIN_AI_TRIGGERS:
 		case TACTION_STOP_AI_TRIGGERS:
+		case TACTION_HOUSE_DESTROY_ALL:
+		case TACTION_MAKE_ALLY_ONE_WAY:
+		case TACTION_MAKE_ENEMY_ONE_WAY:
 			return(NEED_HOUSE);
 
 		case TACTION_VEIN_GROWTH:
@@ -2643,6 +2964,15 @@ NeedType Action_Needs(TActionType action)
 		case TACTION_SET_AMBIENT_RATE:
 			return(NEED_FLOAT);
 
+		case TACTION_GIVE_CREDITS:
+			return(NEED_HOUSE_AND_CREDITS);
+
+		case TACTION_CREATE_BUILDING_AT:
+			return(NEED_STRUCTURE_PLACEMENT);
+
+		case TACTION_ALL_ASSIGN_MISSION:
+			return(NEED_MISSION);
+
 		default:
 			break;
 	}
@@ -2650,18 +2980,9 @@ NeedType Action_Needs(TActionType action)
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is used by the persistence machinery to recognize what kind of object it
-/// is about to load back.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE TActionClass::GetClassID(CLSID * retval)
+ClassID TActionClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_ActionClass;
-	return(S_OK);
+	return(ClassID_ActionClass);
 }
 
 
@@ -2700,11 +3021,16 @@ void TActionClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 
-	if (Next != NULL) crc(Next->Fetch_ID());
+	if (Next != NULL) crc(Next->HeapID);
 	crc(Action);
-	if (Team != NULL) crc(Team->Fetch_ID());
-	if (Tag != NULL) crc(Tag->Fetch_ID());
-	if (Trigger != NULL) crc(Trigger->Fetch_ID());
+	if (Team != NULL) crc(Team->HeapID);
+	crc(TriggerRect.X);
+	crc(TriggerRect.Y);
+	crc(TriggerRect.Width);
+	crc(TriggerRect.Height);
+	crc((int)EffectLocation);
+	if (Tag != NULL) crc(Tag->HeapID);
+	if (Trigger != NULL) crc(Trigger->HeapID);
 	crc((int)Data.Value);
 }
 
@@ -2729,6 +3055,8 @@ AttachType Attaches_To(TActionType event)
 		case TACTION_CHANGE_HOUSE:
 		case TACTION_GO_BERZERK:
 		case TACTION_SET_GROUP_ID:
+		case TACTION_MAKE_ELITE:
+		case TACTION_DELETE_OBJECT:
 			attach = AttachType(attach | ATTACH_OBJECT);
 			break;
 

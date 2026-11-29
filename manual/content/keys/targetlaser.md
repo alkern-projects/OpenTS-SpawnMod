@@ -1,7 +1,7 @@
 ---
 key: TargetLaser
-summary: Draws a dashed sighting line from a firing vehicle to where its shot is aimed.
-see_also: [Primary]
+summary: Draws a sighting line from a firing vehicle to where its shot is aimed.
+see_also: [Primary, "system:action-lines", TargetLaserTime, TargetLaserColor]
 when_omitted:
   kind: value
   value: "no"
@@ -12,6 +12,9 @@ when_omitted:
 TargetLaser=yes
 ```
 
-Every shot the object fires starts a fifteen-frame timer — one second — and while that timer runs the object draws a red dashed line from its turret to the point its shot is aimed at, with a small red marker at each end. The line follows the aim, not the projectile, so it tracks a moving target for as long as the object keeps hold of it and disappears the moment the object loses its target.
+Each shot the vehicle fires shows a sighting line for [`TargetLaserTime`](/keys/targetlasertime/) frames. The line runs from the vehicle's turret to the point it is aiming at, with a small square at each end. It follows the aim, not the projectile, so it tracks a moving target. It disappears as soon as the vehicle has no target. By default the line is dashed and dark red; [Action lines](/systems/action-lines/) lists the `UI.INI` keys that restyle it.
 
-Two conditions narrow it well below what the key's presence on every object type suggests. The timer is started only for a house the local player controls, so an enemy's sighting line is never drawn; and only a vehicle draws the line at all, so setting the key on an aircraft, a structure or an infantryman starts a timer that nothing reads.
+The line has two limits:
+
+- Only vehicles draw it. On an aircraft, structure or infantry type the key has no visible effect.
+- It appears only for a house the local player controls, so an opponent's sighting lines are never shown.

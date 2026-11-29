@@ -87,6 +87,7 @@
 #include "category.h"
 #include "conquer.h"
 #include "coord.h"
+#include "dbgprint.h"
 #include "globals.h"
 #include "houstype.h"
 #include "incdec.h"
@@ -95,10 +96,12 @@
 #include "scheme.h"
 #include "shapipe.h"
 #include "side.h"
+#include "spawnhouse.h"
 #include "suprtype.h"
 #include "target.h"
 #include "theme.h"
 #include "unittype.h"
+#include "utf8.h"
 #include "veteran.h"
 #include "voc.h"
 #include "vox.h"
@@ -192,7 +195,29 @@ char const * const ActionName[ACTION_COUNT] = {
 int CCINIClass::Load(FileClass & file, bool withdigest, bool loadcomments)
 {
 	FileStraw straw(file);
-	return(Load(straw, withdigest, loadcomments));
+	return(Load(straw, withdigest, loadcomments, file.File_Name()));
+}
+
+
+namespace {
+
+// The stored digest covers the file's original bytes, so a database transcoded from
+// Windows-1252 is hashed back through that code page.
+bool Windows_1252_Digest_Matches(INIClass const & ini, unsigned char const * expected)
+{
+	std::string text;
+	StringPipe pipe(text);
+	ini.Save(pipe);
+
+	std::string legacy = UTF8::To_Windows_1252(text);
+	SHAPipe sha;
+	sha.Put(legacy.data(), (int)legacy.size());
+
+	unsigned char digest[20];
+	sha.Result(digest);
+	return(memcmp(digest, expected, sizeof(digest)) == 0);
+}
+
 }
 
 
@@ -207,6 +232,8 @@ int CCINIClass::Load(FileClass & file, bool withdigest, bool loadcomments)
  *          withdigest  -- Should a message digest be examined when loaded. If there is a      *
  *                         mismatch detected, then an error will be returned.                  *
  *                                                                                             *
+ *          source  -- The file name to give in diagnostics, or NULL when there is none.       *
+ *                                                                                             *
  * OUTPUT:  bool; Was the database loaded ok? (hack: returns "2" if digest doesn't match).     *
  *                                                                                             *
  * WARNINGS:   none                                                                            *
@@ -215,9 +242,9 @@ int CCINIClass::Load(FileClass & file, bool withdigest, bool loadcomments)
  *   07/10/1996 JLB : Created.                                                                 *
  *   08/21/1996 JLB : Handles message digest control.                                          *
  *=============================================================================================*/
-int CCINIClass::Load(Straw & file, bool withdigest, bool loadcomments)
+int CCINIClass::Load(Straw & file, bool withdigest, bool loadcomments, char const * source)
 {
-	int ok = BASECLASS::Load(file, loadcomments);
+	int ok = BASECLASS::Load(file, loadcomments, source);
 
 	Invalidate_Message_Digest();
 	if (ok && withdigest) {
@@ -242,11 +269,22 @@ int CCINIClass::Load(Straw & file, bool withdigest, bool loadcomments)
 			**	If the message digests don't match, then return with the special error code.
 			*/
 			if (memcmp(digest, Digest, sizeof(digest)) != 0) {
-				return(2);
+				if (Transcoded == 0 || !Windows_1252_Digest_Matches(*this, digest)) {
+					return(2);
+				}
 			}
 		}
 	}
 	return(ok);
+}
+
+
+/// <summary>
+/// Loads the database from a straw that has no file name to give in diagnostics.
+/// </summary>
+int CCINIClass::Load(Straw & file, bool withdigest, bool loadcomments)
+{
+	return(Load(file, withdigest, loadcomments, NULL));
 }
 
 
@@ -714,19 +752,14 @@ bool CCINIClass::Put_Scheme_Index(char const * section, char const * entry, int 
 /// Fetches an RGB color from the INI database.
 /// The color is expressed as a "red,green,blue" triplet.
 /// </summary>
-/// <returns>Returns with the color found. If the entry is absent, the default color is
-/// returned.</returns>
+/// <returns>Returns with the color found. If the entry is absent, or does not hold three
+/// numbers, the default color is returned.</returns>
 RGBClass CCINIClass::Get_RGBClass(char const * section, char const * entry, RGBClass const & defvalue) const
 {
-	char defstr[64];
-	char buffer[64];
+	int values[3];
 
-	sprintf(defstr, "%d,%d,%d", defvalue.Get_Red(), defvalue.Get_Green(), defvalue.Get_Blue());
-	if (Get_String(section, entry, defstr, buffer, sizeof(buffer))) {
-		int r, g, b;
-		sscanf(buffer, "%d,%d,%d", &r, &g, &b);
-		RGBClass rgb(r, g, b);
-		return(rgb);
+	if (Read_Numbers(section, entry, values, 3) == INIReadResult::Parsed) {
+		return(RGBClass(values[0], values[1], values[2]));
 	}
 	return(defvalue);
 }
@@ -750,19 +783,14 @@ bool CCINIClass::Put_RGBClass(char const * section, char const * entry, RGBClass
 /// Fetches an HSV color from the INI database.
 /// The color is expressed as a "hue,saturation,value" triplet.
 /// </summary>
-/// <returns>Returns with the color found. If the entry is absent, the default color is
-/// returned.</returns>
+/// <returns>Returns with the color found. If the entry is absent, or does not hold three
+/// numbers, the default color is returned.</returns>
 HSVClass CCINIClass::Get_HSVClass(char const * section, char const * entry, HSVClass const & defvalue) const
 {
-	char defstr[64];
-	char buffer[64];
+	int values[3];
 
-	sprintf(defstr, "%d,%d,%d", defvalue.Get_Hue(), defvalue.Get_Saturation(), defvalue.Get_Value());
-	if (Get_String(section, entry, defstr, buffer, sizeof(buffer))) {
-		int h = 0, s = 0, v = 0;
-		sscanf(buffer, "%d,%d,%d", &h, &s, &v);
-		HSVClass hsv(h, s, v);
-		return(hsv);
+	if (Read_Numbers(section, entry, values, 3) == INIReadResult::Parsed) {
+		return(HSVClass(values[0], values[1], values[2]));
 	}
 	return(defvalue);
 }
@@ -1008,13 +1036,13 @@ bool CCINIClass::Put_RTTIType(char const * section, char const * entry, RTTIType
  *=============================================================================================*/
 int CCINIClass::Get_Owners(char const * section, char const * entry, int defvalue) const
 {
-	char buffer[128];
 	int ownable = defvalue;
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	std::string value = Get_String(section, entry);
+	if (!value.empty()) {
 
 		ownable = 0;
-		char * name = strtok(buffer, ",");
+		char * name = strtok(value.data(), ",");
 
 		while (name) {
 			ownable |= Owner_From_Name(name);
@@ -1203,6 +1231,10 @@ HousesType CCINIClass::Get_HousesType(char const * section, char const * entry, 
 	char buffer[128];
 
 	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+		int spawn_waypoint = Spawn_House_Waypoint(buffer);
+		if (spawn_waypoint != -1) {
+			return(Spawn_House_Type(spawn_waypoint));
+		}
 		HousesType house = HouseTypeClass::From_Name(buffer);
 		if (house == HOUSE_NONE) {
 			HouseTypeClass * type = new HouseTypeClass(buffer);
@@ -1235,7 +1267,10 @@ HousesType CCINIClass::Get_HousesType(char const * section, char const * entry, 
 bool CCINIClass::Put_HousesType(char const * section, char const * entry, HousesType value)
 {
 	char const * name = "<none>";
-	if (value != HOUSE_NONE) {
+	int spawn_waypoint = Spawn_House_Waypoint(value);
+	if (spawn_waypoint != -1) {
+		name = Spawn_House_Name(spawn_waypoint);
+	} else if (value != HOUSE_NONE) {
 		name = HouseTypes[value]->Name();
 	}
 
@@ -1250,7 +1285,7 @@ bool CCINIClass::Put_HousesType(char const * section, char const * entry, Houses
 /// </summary>
 /// <returns>Returns with the side identifier that matches the name recorded. If the entry
 /// could not be found, then the default value is returned.</returns>
-/// <remarks>A name that is not already known will add a new side to the side list.</remarks>
+/// <remarks>A name that no [Sides] entry declared is logged and leaves the default standing.</remarks>
 SideType CCINIClass::Get_Side(char const * section, char const * entry, SideType defvalue) const
 {
 	char buffer[128];
@@ -1258,8 +1293,8 @@ SideType CCINIClass::Get_Side(char const * section, char const * entry, SideType
 	if (Get_String(section, entry, "", buffer, sizeof(buffer)) && strcmpi(buffer, "<none>")) {
 		SideType side = SideClass::From_Name(buffer);
 		if (side == SIDE_NONE) {
-			SideClass * type = new SideClass(buffer);
-			return((SideType)Sides.ID(type));
+			DebugString("[%s] %s=%s names no side declared in [Sides]; ignored.\n", section, entry, buffer);
+			return(defvalue);
 		}
 		return(side);
 	}
@@ -1342,31 +1377,24 @@ bool CCINIClass::Put_VQType(char const * section, char const * entry, VQType val
 }
 
 
-/***********************************************************************************************
- * CCINIClass::Get_TheaterType -- Fetch the theater type from the INI database.                *
- *                                                                                             *
- *    This will fetch the theater identifier from the INI database.                            *
- *                                                                                             *
- * INPUT:   section  -- Identifier for the section to search for the entry under.              *
- *                                                                                             *
- *          entry    -- Identifier for the entry to search for.                                *
- *                                                                                             *
- *          defvalue -- The default value to use if the entry could not be located.            *
- *                                                                                             *
- * OUTPUT:  Returns with the theater type found. If the entry could not be found, then the     *
- *          default value is returned.                                                         *
- *                                                                                             *
- * WARNINGS:   none                                                                            *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   07/03/1996 JLB : Created.                                                                 *
- *=============================================================================================*/
+/// <summary>
+/// Fetches a theater from the INI database by the name the rules declared it under.
+/// A name no theater answers to is reported and treated as absent, because the result
+/// goes on to name the archives the whole load is read from.
+/// </summary>
+/// <returns>Returns with the theater found, or the default when the entry is missing or
+/// names no declared theater.</returns>
 TheaterType CCINIClass::Get_TheaterType(char const * section, char const * entry, TheaterType defvalue) const
 {
 	char buffer[128];
 
 	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
-		return(Theater_From_Name(buffer));
+		TheaterType theater = TheaterClass::From_Name(buffer);
+		if (theater != THEATER_NONE) {
+			return(theater);
+		}
+		DebugString("No theater is declared as \"%s\"; using %s instead.\n",
+			buffer, TheaterClass::As_Reference(defvalue).Name());
 	}
 	return(defvalue);
 }
@@ -1392,7 +1420,7 @@ TheaterType CCINIClass::Get_TheaterType(char const * section, char const * entry
  *=============================================================================================*/
 bool CCINIClass::Put_TheaterType(char const * section, char const * entry, TheaterType value)
 {
-	return(Put_String(section, entry, Theaters[value].Name));
+	return(Put_String(section, entry, TheaterClass::As_Reference(value).Name()));
 }
 
 
@@ -1583,13 +1611,13 @@ bool CCINIClass::Put_CrateType(char const * section, char const * entry, CrateTy
  *=============================================================================================*/
 int CCINIClass::Get_Buildings(char const * section, char const * entry, int defvalue) const
 {
-	char buffer[128];
 	int pre;
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	std::string value = Get_String(section, entry);
+	if (!value.empty()) {
 
 		pre = 0;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 
 			if (!strcmpi(token, "POWER")) {
@@ -1685,11 +1713,11 @@ bool CCINIClass::Put_VocType_List(char const * section, char const * entry, Type
 /// then the default value is returned.</returns>
 TypeList<int> CCINIClass::Get_IntList(const char * section, const char * entry, TypeList<int> defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
+	std::string value = Get_String(section, entry);
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<int> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			list.Add(atoi(token));
 			token = strtok(NULL, ",");
@@ -1730,10 +1758,11 @@ bool CCINIClass::Put_IntList(char const * section, char const * entry, TypeList<
 /// found, then the default value is returned.</returns>
 TypeList<int> CCINIClass::Get_Target_List(const char * section, const char * entry, TypeList<int> defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	std::string value = Get_String(section, entry);
+
+	if (!value.empty()) {
 		TypeList<int> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			TargetClass trgt;
 			InfantryType inf = InfantryTypeClass::From_Name(token);
@@ -1782,23 +1811,11 @@ bool CCINIClass::Put_Target_List(const char * section, const char * entry, TypeL
 /// Fetches a three dimensional vector from the INI database.
 /// The vector is expressed in the database as comma separated X, Y, and Z values.
 /// </summary>
-/// <returns>Returns with the vector specified. If the entry could not be found, then the
-/// default value is returned.</returns>
+/// <returns>Returns with the vector specified. If the entry could not be found, or does not
+/// hold three numbers, then the default value is returned.</returns>
 TPoint3D<float> CCINIClass::Get_Vector(char const * section, char const * entry, TPoint3D<float> const & defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
-	TPoint3D<float> point = defvalue;
-
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
-		char * token = strtok(buffer, ",");
-		point.X = atof(token);
-		token = strtok(NULL, ",");
-		point.Y = atof(token);
-		token = strtok(NULL, ",");
-		point.Z = atof(token);
-		return(point);
-	}
-	return(defvalue);
+	return(Get_Point(section, entry, defvalue));
 }
 
 
@@ -1806,23 +1823,11 @@ TPoint3D<float> CCINIClass::Get_Vector(char const * section, char const * entry,
 /// Fetches a three dimensional offset from the INI database.
 /// The offset is expressed in the database as comma separated X, Y, and Z values.
 /// </summary>
-/// <returns>Returns with the offset specified. If the entry could not be found, then the
-/// default value is returned.</returns>
+/// <returns>Returns with the offset specified. If the entry could not be found, or does not
+/// hold three numbers, then the default value is returned.</returns>
 TPoint3D<int> CCINIClass::Get_Offset(char const * section, char const * entry, TPoint3D<int> const & defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
-	TPoint3D<int> point = defvalue;
-
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
-		char * token = strtok(buffer, ",");
-		point.X = atoi(token);
-		token = strtok(NULL, ",");
-		point.Y = atoi(token);
-		token = strtok(NULL, ",");
-		point.Z = atoi(token);
-		return(point);
-	}
-	return(defvalue);
+	return(Get_Point(section, entry, defvalue));
 }
 
 
@@ -1835,11 +1840,11 @@ TPoint3D<int> CCINIClass::Get_Offset(char const * section, char const * entry, T
 /// found, then the default value is returned.</returns>
 TypeList<TechnoTypeClass *> CCINIClass::Get_TechnoType_List(const char * section, const char * entry, TypeList<TechnoTypeClass *> defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
+	std::string value = Get_String(section, entry);
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<TechnoTypeClass *> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			for (int index = 0; index < TechnoTypes.Count(); index++) {
 				if (!strcmpi(token, TechnoTypes[index]->Name())) {
@@ -1876,31 +1881,24 @@ bool CCINIClass::Put_TechnoType_List(char const * section, char const * entry, T
 
 /// <summary>
 /// Fetches a house list from the INI database.
-/// This routine will read a comma separated list of house names. A side may be named in
-/// place of a house, in which case every house belonging to that side is added to the list.
+/// This routine will read a comma separated list of house names; a name that is not a
+/// house is logged and skipped.
 /// </summary>
 /// <returns>Returns with the list of house identifiers specified. If the entry could not be
 /// found, then the default value is returned.</returns>
 TypeList<int> CCINIClass::Get_House_List(const char * section, const char * entry, TypeList<int> defvalue) const
 {
-	char buffer[128];
+	std::string value = Get_String(section, entry);
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<int> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			int house = (int)HouseTypeClass::From_Name(token);
 			if (house != HOUSE_NONE) {
 				list.Add(house);
-			}
-			else {
-				SideType side = SideClass::From_Name(token);
-				if (side != SIDE_NONE) {
-					SideClass * otherside = Sides[side];
-					for (int index = 0; index < otherside->Houses.Count(); index++) {
-						list.Add(otherside->Houses[index]);
-					}
-				}
+			} else {
+				DebugString("[%s] %s names no country: %s; skipped.\n", section, entry, token);
 			}
 			token = strtok(NULL, ",");
 		}
@@ -1938,18 +1936,19 @@ bool CCINIClass::Put_House_List(char const * section, char const * entry, TypeLi
 /// then the default value is returned.</returns>
 TypeList<RGBClass> CCINIClass::Get_RGBClass_List(const char * section, const char * entry, TypeList<RGBClass> defvalue) const
 {
-	char buffer[MAX_LINE_LENGTH];
+	std::string value = Get_String(section, entry);
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<RGBClass> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 
 			RGBClass c(0,0,0);
 			bool valid = true;
 
 			if (token && *token) {
-				c.Set_Red(atoi(token + 1));
+				if (*token == '(') token++;
+				c.Set_Red(atoi(token));
 			} else {
 				valid = false;
 			}
@@ -1963,7 +1962,7 @@ TypeList<RGBClass> CCINIClass::Get_RGBClass_List(const char * section, const cha
 
 			token = strtok(NULL, ",");
 			if (token && *token) {
-				token[strlen(token) - 1] = '\0';
+				if (token[strlen(token) - 1] == ')') token[strlen(token) - 1] = '\0';
 				c.Set_Blue(atoi(token));
 			} else {
 				valid = false;
@@ -2109,6 +2108,41 @@ TargetClass CCINIClass::Get_Target(char const * section, char const * entry, Tar
 
 
 /// <summary>
+/// Reads a vehicle, infantry or aircraft type by name, searching the lists in that order.
+/// Nothing is created: a name in no list, "none" included, reads as null.
+/// </summary>
+/// <returns>The type, the default when the entry is absent, or null.</returns>
+TechnoTypeClass const * CCINIClass::Get_Foot_Type(char const * section, char const * entry, TechnoTypeClass const * defvalue) const
+{
+	char buffer[128];
+
+	if (Get_String(section, entry, "", buffer, sizeof(buffer)) == 0) {
+		return(defvalue);
+	}
+
+	UnitType unit = UnitTypeClass::From_Name(buffer);
+	if (unit != UNIT_NONE) {
+		return(UnitTypes[unit]);
+	}
+
+	InfantryType infantry = InfantryTypeClass::From_Name(buffer);
+	if (infantry != INFANTRY_NONE) {
+		return(InfantryTypes[infantry]);
+	}
+
+	AircraftType aircraft = AircraftTypeClass::From_Name(buffer);
+	if (aircraft != AIRCRAFT_NONE) {
+		return(AircraftTypes[aircraft]);
+	}
+
+	if (strcmpi(buffer, "<none>") != 0 && strcmpi(buffer, "none") != 0) {
+		DebugString("[%s] %s names \"%s\", which is no vehicle, infantry or aircraft type.\n", section, entry, buffer);
+	}
+	return(NULL);
+}
+
+
+/// <summary>
 /// Stores a target to the INI database.
 /// The target is recorded by the name of the object type it refers to. A target that does
 /// not resolve to an object type is recorded as having none.
@@ -2161,11 +2195,11 @@ bool CCINIClass::Put_SpeedType(char const * section, char const * entry, SpeedTy
 /// found, then the default value is returned.</returns>
 TypeList<int> CCINIClass::Get_BuildingType_List(CCINIClass const & ini, char const * section, char const * entry, TypeList<int> defvalue)
 {
-	char buffer[128];
+	std::string value = ini.Get_String(section, entry);
 
-	if (ini.Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		TypeList<int> list;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 
 			bool isgroup = false;
@@ -2222,11 +2256,11 @@ TypeList<int> CCINIClass::Get_BuildingType_List(CCINIClass const & ini, char con
 /// default value is returned.</returns>
 AbilityFlagsType CCINIClass::Get_Abilities(char const * section, char const * entry, AbilityFlagsType const & defvalue) const
 {
-	char buffer[128];
+	std::string value = Get_String(section, entry);
 
-	if (Get_String(section, entry, "", buffer, sizeof(buffer))) {
+	if (!value.empty()) {
 		AbilityFlagsType abilities;
-		char * token = strtok(buffer, ",");
+		char * token = strtok(value.data(), ",");
 		while (token != NULL && *token != '\0') {
 			AbilityType ability = Ability_From_Name(token);
 			if (ability != ABILITY_NONE) {

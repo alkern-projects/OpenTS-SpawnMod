@@ -210,6 +210,126 @@ registered_commands:
     source: code/init.cpp
     class: ScrollWCommandClass
     guard: null
+- id: ScrollNorthEast
+  route_id: scrollnortheast
+  kind: registered
+  title: Scroll North-East
+  description: Scroll tactical map to the north-east.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ScrollNECommandClass
+    guard: null
+- id: ScrollSouthEast
+  route_id: scrollsoutheast
+  kind: registered
+  title: Scroll South-East
+  description: Scroll tactical map to the south-east.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ScrollSECommandClass
+    guard: null
+- id: ScrollSouthWest
+  route_id: scrollsouthwest
+  kind: registered
+  title: Scroll South-West
+  description: Scroll tactical map to the south-west.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ScrollSWCommandClass
+    guard: null
+- id: ScrollNorthWest
+  route_id: scrollnorthwest
+  kind: registered
+  title: Scroll North-West
+  description: Scroll tactical map to the north-west.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ScrollNWCommandClass
+    guard: null
+- id: JumpCameraWest
+  route_id: jumpcamerawest
+  kind: registered
+  title: Jump Camera West
+  description: Jump tactical map to the west edge of the map.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: JumpCameraWCommandClass
+    guard: null
+- id: JumpCameraEast
+  route_id: jumpcameraeast
+  kind: registered
+  title: Jump Camera East
+  description: Jump tactical map to the east edge of the map.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: JumpCameraECommandClass
+    guard: null
+- id: JumpCameraNorth
+  route_id: jumpcameranorth
+  kind: registered
+  title: Jump Camera North
+  description: Jump tactical map to the north edge of the map.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: JumpCameraNCommandClass
+    guard: null
+- id: JumpCameraSouth
+  route_id: jumpcamerasouth
+  kind: registered
+  title: Jump Camera South
+  description: Jump tactical map to the south edge of the map.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: JumpCameraSCommandClass
+    guard: null
 - id: SidebarUp
   route_id: sidebarup
   kind: registered
@@ -405,11 +525,11 @@ registered_commands:
     source: code/init.cpp
     class: CenterREventCommandClass
     guard: null
-- id: ToggleRadar
-  route_id: toggleradar
+- id: Diplomacy
+  route_id: diplomacy
   kind: registered
-  title: Radar Toggle
-  description: Toggle radar display mode on / off.
+  title: Diplomacy
+  description: Opens or closes the panel of players, alliances, shared control, chat and connections.
   category: Interface
   audience: player
   availability:
@@ -418,7 +538,7 @@ registered_commands:
     - debug
   _provenance:
     source: code/init.cpp
-    class: ToggleRadarCommandClass
+    class: DiplomacyCommandClass
     guard: null
 - id: TogglePower
   route_id: togglepower
@@ -494,6 +614,21 @@ registered_commands:
   _provenance:
     source: code/init.cpp
     class: AllianceCommandClass
+    guard: null
+- id: GrantControl
+  route_id: grantcontrol
+  kind: registered
+  title: Grant Control
+  description: Lets the owner of the selected allied object command your units, or takes that back.
+  category: Control
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: GrantControlCommandClass
     guard: null
 - id: CenterBase
   route_id: centerbase
@@ -1065,6 +1200,156 @@ registered_commands:
     source: code/init.cpp
     class: AddTeamCommandClass
     guard: null
+- id: TeamAddTo_1
+  route_id: teamaddto-1
+  kind: registered
+  title: Add To Team  1
+  description: Adds the selected units to team 1 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_2
+  route_id: teamaddto-2
+  kind: registered
+  title: Add To Team  2
+  description: Adds the selected units to team 2 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_3
+  route_id: teamaddto-3
+  kind: registered
+  title: Add To Team  3
+  description: Adds the selected units to team 3 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_4
+  route_id: teamaddto-4
+  kind: registered
+  title: Add To Team  4
+  description: Adds the selected units to team 4 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_5
+  route_id: teamaddto-5
+  kind: registered
+  title: Add To Team  5
+  description: Adds the selected units to team 5 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_6
+  route_id: teamaddto-6
+  kind: registered
+  title: Add To Team  6
+  description: Adds the selected units to team 6 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_7
+  route_id: teamaddto-7
+  kind: registered
+  title: Add To Team  7
+  description: Adds the selected units to team 7 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_8
+  route_id: teamaddto-8
+  kind: registered
+  title: Add To Team  8
+  description: Adds the selected units to team 8 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_9
+  route_id: teamaddto-9
+  kind: registered
+  title: Add To Team  9
+  description: Adds the selected units to team 9 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
+- id: TeamAddTo_10
+  route_id: teamaddto-10
+  kind: registered
+  title: Add To Team 10
+  description: Adds the selected units to team 10 and selects the whole team.
+  category: Team
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: AddToTeamCommandClass
+    guard: null
 - id: TeamCenter_1
   route_id: teamcenter-1
   kind: registered
@@ -1234,7 +1519,7 @@ registered_commands:
   route_id: screencapture
   kind: registered
   title: Screen Capture
-  description: Take a snapshot of the game screen. (Saved as 'SCRNxxxx.PCX' file in Tiberian Sun run directory.)
+  description: Take a snapshot of the game screen. (Saved as 'SCRNxxxx.png' in the Screenshots folder.)
   category: Interface
   audience: player
   availability:
@@ -1245,11 +1530,11 @@ registered_commands:
     source: code/init.cpp
     class: ScreenCaptureCommandClass
     guard: null
-- id: PageUser
-  route_id: pageuser
+- id: PrevTheme
+  route_id: prevtheme
   kind: registered
-  title: Page User
-  description: Page a Westwood Online user. (Internet play only)
+  title: 'Music: Previous Track'
+  description: Plays the previous music track.
   category: Interface
   audience: player
   availability:
@@ -1258,7 +1543,22 @@ registered_commands:
     - debug
   _provenance:
     source: code/init.cpp
-    class: PageUserCommandClass
+    class: PrevThemeCommandClass
+    guard: null
+- id: NextTheme
+  route_id: nexttheme
+  kind: registered
+  title: 'Music: Next Track'
+  description: Plays the next music track.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: NextThemeCommandClass
     guard: null
 - id: SelectType
   route_id: selecttype
@@ -1276,6 +1576,83 @@ registered_commands:
     source: code/init.cpp
     class: SelectSameTypeCommandClass
     guard: null
+- id: VeterancyFilter
+  route_id: veterancyfilter
+  kind: registered
+  title: Veterancy Filter
+  description: Narrows a mixed selection to its highest rank, and cycles through the ranks when pressed
+    again.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: VeterancyFilterCommandClass
+    guard: null
+- id: VeterancyFilterAddLower
+  route_id: veterancyfilteraddlower
+  kind: registered
+  title: Veterancy Filter (Add Lower)
+  description: Adds the next lower rank back to a filtered selection.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: VeterancyFilterAddLowerCommandClass
+    guard: null
+- id: HealthFilter
+  route_id: healthfilter
+  kind: registered
+  title: Health Filter
+  description: Narrows a mixed selection to its most damaged units, and cycles through the health bands
+    when pressed again.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: HealthFilterCommandClass
+    guard: null
+- id: HealthFilterAddLower
+  route_id: healthfilteraddlower
+  kind: registered
+  title: Health Filter (Add Lower)
+  description: Adds the next healthier band back to a filtered selection.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: HealthFilterAddLowerCommandClass
+    guard: null
+- id: SelectOneLess
+  route_id: selectoneless
+  kind: registered
+  title: Select One Less
+  description: Removes the last unit from the selection.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: SelectOneLessCommandClass
+    guard: null
 - id: ManualPlace
   route_id: manualplace
   kind: registered
@@ -1290,6 +1667,126 @@ registered_commands:
   _provenance:
     source: code/init.cpp
     class: ManualPlaceCommandClass
+    guard: null
+- id: RepeatLastBuilding
+  route_id: repeatlastbuilding
+  kind: registered
+  title: Repeat Last Building
+  description: Queues the last structure that was built, while it is still on the sidebar.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: RepeatLastBuildingCommandClass
+    guard: null
+- id: RepeatLastInfantry
+  route_id: repeatlastinfantry
+  kind: registered
+  title: Repeat Last Infantry
+  description: Queues the last infantry that was trained, while it is still on the sidebar.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: RepeatLastInfantryCommandClass
+    guard: null
+- id: RepeatLastUnit
+  route_id: repeatlastunit
+  kind: registered
+  title: Repeat Last Vehicle
+  description: Queues the last vehicle that was built, while it is still on the sidebar.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: RepeatLastUnitCommandClass
+    guard: null
+- id: RepeatLastAircraft
+  route_id: repeatlastaircraft
+  kind: registered
+  title: Repeat Last Aircraft
+  description: Queues the last aircraft that was built, while it is still on the sidebar.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: RepeatLastAircraftCommandClass
+    guard: null
+- id: QuickSave
+  route_id: quicksave
+  kind: registered
+  title: Quick Save
+  description: Saves the game to the quick save file.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: QuickSaveCommandClass
+    guard: null
+- id: QuickLoad
+  route_id: quickload
+  kind: registered
+  title: Quick Load
+  description: Loads the quick save file.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: QuickLoadCommandClass
+    guard: null
+- id: ChatToAll
+  route_id: chattoall
+  kind: registered
+  title: Message to All
+  description: Starts a message to every player.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ChatToAllCommandClass
+    guard: null
+- id: ChatToAllies
+  route_id: chattoallies
+  kind: registered
+  title: Message to Team
+  description: Starts a message to your allies, or to the other observers while you watch.
+  category: Interface
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: ChatToAlliesCommandClass
     guard: null
 - id: DeleteWaypoint
   route_id: deletewaypoint
@@ -1324,24 +1821,11 @@ fixed_controls:
   _provenance:
     source: code/mainloop.cpp
     guard: null
-- id: fixed:map-zoom
-  route_id: fixed-map-zoom
-  kind: fixed
-  title: Map zoom
-  description: Toggles the tactical map zoom mode.
-  audience: player
-  availability: *id001
-  bindings:
-  - Tab
-  context: In-game
-  _provenance:
-    source: code/mainloop.cpp
-    guard: null
 - id: fixed:multiplayer-message
   route_id: fixed-multiplayer-message
   kind: fixed
   title: Multiplayer message recipient
-  description: Starts a message to the selected player or to all players.
+  description: Starts a private message to one connection, or a message to everyone.
   audience: player
   availability: *id001
   bindings:
@@ -1674,32 +2158,19 @@ fixed_controls:
   _provenance:
     source: code/egos.cpp
     guard: null
-- id: fixed:dismiss-mission-restatement
-  route_id: fixed-dismiss-mission-restatement
-  kind: fixed
-  title: Dismiss mission restatement
-  description: Closes the current mission-restatement page without selecting its video button.
-  audience: player
-  availability: *id001
-  bindings:
-  - Space
-  - Escape
-  context: Mission restatement
-  _provenance:
-    source: code/restate.cpp
-    guard: null
 - id: fixed:skip-vqa
   route_id: fixed-skip-vqa
   kind: fixed
   title: Skip video
-  description: Stops a VQA when the caller permits user breakout.
+  description: Stops a VQA when the caller permits user breakout; in a game against other machines it
+    casts this machine's vote to stop it.
   audience: player
   availability: *id001
   bindings:
   - Escape
   context: VQA playback
   _provenance:
-    source: code/vqa.cpp
+    source: code/movieskip.cpp
     guard: null
 - id: fixed:skip-campaign-presentation
   route_id: fixed-skip-campaign-presentation
@@ -1714,13 +2185,26 @@ fixed_controls:
   _provenance:
     source: code/wdtsel.cpp
     guard: null
+- id: fixed:debug-benchmark-overlay
+  route_id: fixed-debug-benchmark-overlay
+  kind: fixed
+  title: Toggle the benchmark overlay
+  description: Shows or hides the Dear ImGui frame benchmark window drawn over the game and its menus.
+  audience: debug
+  availability: *id002
+  bindings:
+  - F6
+  context: Any game window focused, with Debug_Flag enabled
+  _provenance:
+    source: code/ui/uishell.cpp
+    guard: _DEBUG
 launch_options:
 - id: launch:help
   route_id: help
   kind: launch
   title: Command-line help
-  description: Prints the built-in command-line summary and exits startup.
-  audience: developer
+  description: Shows the original game's parameter summary and exits without starting the game.
+  group: startup
   availability: *id001
   syntax: -?
   _provenance:
@@ -1734,8 +2218,8 @@ launch_options:
   route_id: playtest
   kind: launch
   title: Playtest mode
-  description: Enables the debug playtest flag.
-  audience: debug
+  description: Arms the debug keys, which any command-line argument already does.
+  group: debug-build
   availability: *id002
   syntax: PLAYTEST
   _provenance:
@@ -1745,8 +2229,9 @@ launch_options:
   route_id: from-install
   kind: launch
   title: Installer launch
-  description: Marks startup as launched by the installer.
-  audience: developer
+  description: Plays the `EVA.VQA` introduction movie before the startup movies, whatever `PlayIntro`
+    says.
+  group: startup
   availability: *id001
   syntax: FROMINSTALL
   _provenance:
@@ -1756,22 +2241,92 @@ launch_options:
   route_id: check-map
   kind: launch
   title: Map checking
-  description: Runs the map check every frame; the routine it calls has no body and always reports success,
-    so no map is examined.
-  audience: debug
+  description: Runs a map check every frame, which examines nothing and always passes.
+  group: debug-build
   availability: *id002
   syntax: -CHECKMAP
   _provenance:
     source: code/init.cpp
     guard: _DEBUG
-- id: launch:cd-path
-  route_id: cd-path
+- id: launch:data-directory
+  route_id: data-directory
   kind: launch
-  title: Local data path
-  description: Adds the path following -CD to the local file-search list.
-  audience: developer
+  title: Game data directory
+  description: Reads the game's data from the directory named, and never writes there.
+  group: files-display
   availability: *id001
-  syntax: -CD<path>
+  syntax: -DATADIR=<path>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:user-directory
+  route_id: user-directory
+  kind: launch
+  title: User data directory
+  description: Writes settings, saved games and the other files the game creates into the directory named,
+    and creates the directory when it is missing.
+  group: files-display
+  availability: *id001
+  syntax: -USERDIR=<path>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:spawn
+  route_id: spawn
+  kind: launch
+  title: Client launch
+  description: Plays the match `SPAWN.INI` describes in place of the startup movies and the menu, and
+    exits when the match ends.
+  group: multiplayer
+  availability: *id001
+  syntax: -SPAWN
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:launch
+  route_id: launch
+  kind: launch
+  title: Launch request
+  description: Plays the game or makes the map capture that the launch request file describes, in place
+    of the startup movies and the menu, and exits when it ends.
+  group: startup
+  availability: *id001
+  syntax: -LAUNCH=<file>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:capture-map
+  route_id: capture-map
+  kind: launch
+  title: Map capture
+  description: Draws the map named to a PNG picture with the default capture settings, then exits without
+    having shown a window, a console or a dialog.
+  group: map-capture
+  availability: *id001
+  syntax: -CAPTUREMAP=<map>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:capture-output
+  route_id: capture-output
+  kind: launch
+  title: Map capture file
+  description: Names the PNG file a `-CAPTUREMAP=` capture writes, replacing any file already there.
+  group: map-capture
+  availability: *id001
+  syntax: -CAPTUREOUT=<path>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:capture
+  route_id: capture
+  kind: launch
+  title: Map capture description
+  description: Makes the map capture the file describes, then exits without having shown a window, a console
+    or a dialog.
+  group: map-capture
+  availability: *id001
+  syntax: -CAPTURE=<file>
   _provenance:
     source: code/init.cpp
     guard: null
@@ -1779,8 +2334,9 @@ launch_options:
   route_id: tournament-time
   kind: launch
   title: Tournament time limit
-  description: Sets the tournament time limit.
-  audience: developer
+  description: Ends a network match after the number of game minutes given, and decides by score whether
+    this player wins.
+  group: multiplayer
   availability: *id001
   syntax: -TIME=<minutes>
   _provenance:
@@ -1790,8 +2346,8 @@ launch_options:
   route_id: multiplayer-debug
   kind: launch
   title: Internet debug display
-  description: Enables the Internet debug display.
-  audience: debug
+  description: Shows network statistics along the bottom of the screen in any game but a campaign mission.
+  group: multiplayer
   availability: *id001
   syntax: -MPDEBUG
   _provenance:
@@ -1801,32 +2357,10 @@ launch_options:
   route_id: stealth
   kind: launch
   title: Network stealth mode
-  description: Enables network stealth mode.
-  audience: developer
+  description: Has no effect. It was meant to keep this copy out of other players' LAN game lists.
+  group: multiplayer
   availability: *id001
   syntax: -STEALTH
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:messages
-  route_id: messages
-  kind: launch
-  title: Disable network protection
-  description: Disables network protection.
-  audience: developer
-  availability: *id001
-  syntax: -MESSAGES
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:attract
-  route_id: attract
-  kind: launch
-  title: Attract mode
-  description: Enables attract mode.
-  audience: developer
-  availability: *id001
-  syntax: -ATTRACT
   _provenance:
     source: code/init.cpp
     guard: null
@@ -1834,22 +2368,10 @@ launch_options:
   route_id: resolution
   kind: launch
   title: Resolution
-  description: Sets the initial screen width and height.
-  audience: player
+  description: Sets the screen size, such as `-1280X720`, for a dimension `sun.ini` leaves out.
+  group: files-display
   availability: *id001
   syntax: -<width>X<height>
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:height-480
-  route_id: height-480
-  kind: launch
-  title: 480-pixel width
-  description: Sets the initial screen width to 480 pixels and leaves the height alone; the resolution
-    branch claims the argument before the case named after it is reached.
-  audience: player
-  availability: *id001
-  syntax: '-480'
   _provenance:
     source: code/init.cpp
     guard: null
@@ -1857,10 +2379,21 @@ launch_options:
   route_id: windowed
   kind: launch
   title: Windowed mode
-  description: Enables windowed mode.
-  audience: player
+  description: Opens the game in a window for this run, whatever `Fullscreen` says.
+  group: files-display
   availability: *id001
   syntax: -WIN
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:multiple-instances
+  route_id: multiple-instances
+  kind: launch
+  title: Multiple copies
+  description: Lets this copy start while another copy of the game is running.
+  group: testing
+  availability: *id001
+  syntax: -MULTIINSTANCE
   _provenance:
     source: code/init.cpp
     guard: null
@@ -1868,12 +2401,23 @@ launch_options:
   route_id: exception-test
   kind: launch
   title: Exception reporting test
-  description: Raises a chosen fault on purpose so that crash reporting can be checked without waiting
-    for a real crash. Accepts av-read, av-write, stack, purecall, terminate, invalidparam, fatal, worker,
-    sectionfault, wndproc, and timer.
-  audience: developer
+  description: Raises the fault named on purpose, so that crash reporting can be checked without waiting
+    for a real crash.
+  group: testing
   availability: *id001
   syntax: -EXCEPTIONTEST=<fault>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:desync-test
+  route_id: desync-test
+  kind: launch
+  title: Out-of-sync test
+  description: Corrupts this machine's game checksum once, from the frame given, so that the out-of-sync
+    report can be checked without waiting for a real divergence.
+  group: testing
+  availability: *id001
+  syntax: -DESYNCTEST=<frame>
   _provenance:
     source: code/init.cpp
     guard: null
@@ -1881,9 +2425,9 @@ launch_options:
   route_id: seed
   kind: launch
   title: Random seed
-  description: Selects a custom random seed; the current parser does not advance past the option name
-    and resolves the suffix to zero.
-  audience: debug
+  description: Seeds the random number generator for a campaign mission or skirmish started from the menu,
+    so that it repeats the same random draws each time.
+  group: debug-build
   availability: *id002
   syntax: -SEED<number>
   _provenance:
@@ -1893,8 +2437,9 @@ launch_options:
   route_id: monochrome
   kind: launch
   title: Monochrome debug display
-  description: Enables the monochrome debug display.
-  audience: debug
+  description: Enables the monochrome debug pages, which the monochrome debug key then switches on and
+    off.
+  group: debug-build
   availability: *id002
   syntax: -XM
   _provenance:
@@ -1904,8 +2449,8 @@ launch_options:
   route_id: inert
   kind: launch
   title: Inert weapons
-  description: Enables inert weapons so units take no damage.
-  audience: debug
+  description: Makes weapons deal no damage, as `Inert=yes` does, in any game but a campaign mission.
+  group: debug-build
   availability: *id002
   syntax: -XI
   _provenance:
@@ -1914,33 +2459,11 @@ launch_options:
 - id: launch:speed-build
   route_id: speed-build
   kind: launch
-  title: Accelerated timers
-  description: Enables accelerated recharge and construction timers.
-  audience: debug
+  title: Instant superweapon charge
+  description: Makes a superweapon finish charging one frame after it starts.
+  group: debug-build
   availability: *id002
   syntax: -XH
-  _provenance:
-    source: code/init.cpp
-    guard: _DEBUG
-- id: launch:record
-  route_id: record
-  kind: launch
-  title: Multiplayer recording
-  description: Enables multiplayer recording.
-  audience: debug
-  availability: *id002
-  syntax: -XX
-  _provenance:
-    source: code/init.cpp
-    guard: _DEBUG
-- id: launch:playback
-  route_id: playback
-  kind: launch
-  title: Recording playback
-  description: Enables multiplayer recording playback.
-  audience: debug
-  availability: *id002
-  syntax: -XY
   _provenance:
     source: code/init.cpp
     guard: _DEBUG
@@ -1948,9 +2471,9 @@ launch_options:
   route_id: console-debug
   kind: launch
   title: Console debug output
-  description: Opens the debug output console. Debug builds always open it; this option opens it in release
-    builds.
-  audience: developer
+  description: Opens the debug console in a Release build. A Debug build opens it without this option,
+    except during a map capture.
+  group: testing
   availability: *id001
   syntax: -XC
   _provenance:
@@ -1960,8 +2483,9 @@ launch_options:
   route_id: event-debug
   kind: launch
   title: Event and packet debug
-  description: Enables event and packet debug output.
-  audience: debug
+  description: Writes the orders packed into each outgoing network packet, and each player's departure,
+    to the debug log.
+  group: debug-build
   availability: *id002
   syntax: -XP
   _provenance:
@@ -1971,8 +2495,8 @@ launch_options:
   route_id: quiet
   kind: launch
   title: Quiet mode
-  description: Enables quiet mode.
-  audience: developer
+  description: Mutes music, sound effects and EVA speech.
+  group: testing
   availability: *id001
   syntax: -XQ
   _provenance:

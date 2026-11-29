@@ -231,13 +231,13 @@ class BulletTypeClass : public ObjectTypeClass
 		**	into the game frame when determining what shape number to use for the
 		**	imagery.
 		*/
-		int Tumble;
+		int Tumble = 0;
 
 		//---------------------------------------------------------------------
 		BulletTypeClass(char const * name = NULL);
 		virtual ~BulletTypeClass(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
+		virtual ClassID Class_ID(void) const override;
 
 		virtual void Serialize(SaveStreamClass & stream) override;
 		virtual void Post_Load(void) override;

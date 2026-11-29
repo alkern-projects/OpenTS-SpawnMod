@@ -6,7 +6,7 @@ targets:
 - type: key
   id: Theme
   effect: changed
-credit: [ZivDero, ts-patches contributors]
+credit: [ZivDero, AlexB, Rampastring]
 ---
 
-A scenario with no action movie now queues its configured `Theme` instead of starting it outside the score queue. After that score finishes, the score system selects another allowed track rather than ending the music rotation.
+A scenario with no action movie now queues its configured `Theme` instead of starting it outside the music queue. After that track finishes, the music system selects another allowed track rather than ending the music rotation.

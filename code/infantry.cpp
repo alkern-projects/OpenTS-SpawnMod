@@ -79,13 +79,13 @@
  *   InfantryClass::~InfantryClass -- Default destructor for infantry units.                   *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "infantry.h"
 
 #include "_bench.h"
 #include "_convert.h"
+#include "_keyboar.h"
 #include "_mixfile.h"
 #include "_rtti.h"
 #include "_rules.h"
@@ -99,6 +99,7 @@
 #include "builtype.h"
 #include "ccrand.h"
 #include "cell.h"
+#include "classids.h"
 #include "combat.h"
 #include "data.h"
 #include "draw.h"
@@ -107,13 +108,12 @@
 #include "goptions.h"
 #include "house.h"
 #include "houstype.h"
-#include "ilocos.h"
 #include "incdec.h"
 #include "infatype.h"
 #include "inline.h"
 #include "ion.h"
 #include "isotype.h"
-#include "language\language.h"
+#include "language/language.h"
 #include "lightcon.h"
 #include "mixfile.h"
 #include "mono.h"
@@ -123,8 +123,10 @@
 #include "savestream.h"
 #include "scheme.h"
 #include "session.h"
+#include "side.h"
 #include "sun.h"
 #include "swizzle.h"
+#include "syncrechook.h"
 #include "tactical.h"
 #include "tag.h"
 #include "tagtype.h"
@@ -132,15 +134,16 @@
 #include "tiberium.h"
 #include "tracker.h"
 #include "tube.h"
-#include "tube.hh"
 #include "unit.h"
 #include "vox.h"
 #include "warhead.h"
 #include "weapon.h"
 
 #include "bench.hh"
+#include "tube.hh"
 
 #include <algorithm>
+#include <intrin.h>
 
 
 int const InfantryClass::HumanShape[32] = {7,7,6,6,6,6,5,5,5,5,4,4,4,4,3,3,3,3,2,2,2,2,1,1,1,1,0,0,0,0,7,7};
@@ -247,7 +250,7 @@ InfantryClass::InfantryClass(InfantryTypeClass const * type, HouseClass * house)
 	Init();
 
 	if (Class != NULL) {
-		Locomotion.CreateInstance(Class->Locomotor, NULL, CLSCTX_ALL);
+		Locomotion = Create_Locomotor(Class->Locomotor);
 		Locomotion->Link_To_Object(this);
 	}
 
@@ -463,7 +466,7 @@ ResultType InfantryClass::Take_Damage(int & damage, int distance, WarheadTypeCla
 						Do_Action(DO_FIRE_DEATH, true);
 					} else {
 						AnimClass * anim = new AnimClass(Rule->FlamingInfantry, PositionCoord);
-						anim->AlternativeDrawer = ColorSchemes[PlayerPtr->Scheme]->Converter;
+						anim->Draw.AlternativeDrawer = ColorSchemes[PlayerPtr->Scheme]->Converter;
 						delthis = true;
 					}
 					break;
@@ -629,11 +632,9 @@ void InfantryClass::Draw_It(Point2D const & xpoint, Rect const & cliprect) const
 	Cell cell = Get_Target_Cell();
 
 	if (CurrentTube == -1) {
-		IPersistPtr persist = Locomotion;
-		CLSID clsid;
-		persist->GetClassID(&clsid);
+		ClassID const clsid = Locomotion_Class_ID(Locomotion.get());
 
-		if (HeightAGL > 0 && clsid == CLSID_BallisticLocomotion) {
+		if (HeightAGL > 0 && clsid == ClassID_BallisticLocomotion) {
 			ShapeSet const * shapefile = (ShapeSet const *)MFCD::Retrieve("POD.SHP");
 			Point2D spoint = xpoint + Point2D(Locomotion->Shadow_Point());
 			Draw_Shape(
@@ -817,7 +818,8 @@ void InfantryClass::Per_Cell_Process(PCPType why)
 							iscapturable = ((BuildingClass *)tech)->Class->IsCaptureable;
 						}
 
-						if (Session.Type != GAME_NORMAL && Session.Options.CrapEngineers && tech->HealthRatio > Rule->ConditionRed) {
+						if (Session.Type != GAME_NORMAL && Session.Options.CrapEngineers && tech->HealthRatio > Rule->ConditionRed
+							&& tech->House->Class->HeapID != HouseTypeClass::From_Name("Neutral")) {
 							int maxdamage = tech->Strength - int(tech->TClass->MaxStrength * Rule->ConditionRed / 2);
 							int damage = std::min<double>((tech->TClass->MaxStrength) * ((1 - Rule->ConditionRed / 2) / 2), maxdamage);
 							tech->Take_Damage(damage, 0, Rule->C4Warhead, this, true);
@@ -1034,18 +1036,20 @@ void InfantryClass::Per_Cell_Process(PCPType why)
 		if (!Class->IsTiberiumProof && !Has_Ability(ABILITY_TIBERIUM_PROOF) && Strength > 0) {
 			TiberiumType tiberium = Map[Get_Coord()].Tiberium_Type_Here();
 			if (tiberium != TIBERIUM_NONE) {
-				int damage = Tiberiums[tiberium]->Power / 10;
-				if (damage <= 1) damage = 1;
-				Coord coord = Get_Coord();
-				if (Take_Damage(damage, 0, Rule->C4Warhead, NULL, true) == RESULT_DESTROYED) {
-					if (Scen->IsTiberiumDeathToVisceroid) {
-						UnitClass * visceroid = new UnitClass(Rule->SmallVisceroid, House_From_HousesType(HouseTypeClass::From_Name("Neutral")));
-						if (visceroid) {
-							Coord cell_coord = Map[coord].Cell_Coord();
-							if ((Map[cell_coord].Flag.Composite & 0x020) == 0) {
-								ScenarioInit++;
-								visceroid->Unlimbo(coord);
-								ScenarioInit--;
+				int damage = Tiberiums[tiberium]->Damage_To_Infantry();
+
+				if (damage > 0) {
+					Coord coord = Get_Coord();
+					if (Take_Damage(damage, 0, Rule->C4Warhead, NULL, true) == RESULT_DESTROYED) {
+						if (Scen->IsTiberiumDeathToVisceroid) {
+							UnitClass * visceroid = new UnitClass(Rule->SmallVisceroid, House_From_HousesType(HouseTypeClass::From_Name("Neutral")));
+							if (visceroid) {
+								Coord cell_coord = Map[coord].Cell_Coord();
+								if ((Map[cell_coord].Flag.Composite & 0x020) == 0) {
+									ScenarioInit++;
+									visceroid->Unlimbo(coord);
+									ScenarioInit--;
+								}
 							}
 						}
 					}
@@ -1171,10 +1175,8 @@ void InfantryClass::Assign_Destination(AbstractClass * target, bool immediate)
 	}
 
 	if (target != NULL && Class->IsJumpJet && Locomotion->Is_Moving()) {
-		IPersistPtr persist(Locomotion);
-		CLSID clsid;
-		persist->GetClassID(&clsid);
-		if (clsid == CLSID_WalkLocomotion) {
+		ClassID const clsid = Locomotion_Class_ID(Locomotion.get());
+		if (clsid == ClassID_WalkLocomotion) {
 			NavQueue.Add_Head(target);
 			target = Get_Target_Cell_Ptr();
 			if (target != NULL && ((CellClass *)target)->IsUnderBridge) {
@@ -1187,26 +1189,26 @@ void InfantryClass::Assign_Destination(AbstractClass * target, bool immediate)
 		bool should_fly = Should_JumpJet_Fly(Destination_Coord().As_Cell(), target->Center_Coord().As_Cell());
 		if (Is_JumpJet()) {
 			if (!should_fly) {
-				IPiggybackPtr piggy(Locomotion);
+				IPiggyback * piggy = Piggyback_Of(Locomotion.get());
 				if (piggy != NULL) {
 					if (piggy->Is_Piggybacking() && piggy->Is_Ok_To_End()) {
-						piggy->End_Piggyback(&Locomotion);
+						Locomotion = piggy->End_Piggyback();
 					}
 				}
-				ILocomotionPtr walk(CLSID_WalkLocomotion);
+				std::unique_ptr<ILocomotion> walk = Create_Locomotor(ClassID_WalkLocomotion);
 				walk->Link_To_Object(this);
-				piggy = IPiggybackPtr(walk);
+				piggy = Piggyback_Of(walk.get());
 				if (piggy != NULL) {
 					piggy->Begin_Piggyback(Locomotion);
-					Locomotion = walk;
+					Locomotion = std::move(walk);
 				}
 			}
 		} else {
 			if (should_fly) {
-				IPiggybackPtr piggy(Locomotion);
+				IPiggyback * piggy = Piggyback_Of(Locomotion.get());
 				if (piggy != NULL) {
 					if (piggy->Is_Piggybacking() && piggy->Is_Ok_To_End()) {
-						piggy->End_Piggyback(&Locomotion);
+						Locomotion = piggy->End_Piggyback();
 					}
 				}
 			}
@@ -1236,6 +1238,8 @@ void InfantryClass::Assign_Destination(AbstractClass * target, bool immediate)
  *=============================================================================================*/
 void InfantryClass::Assign_Target(AbstractClass * target)
 {
+	Sync_Record_Target(*this, target, (unsigned)(uintptr_t)_ReturnAddress());
+
 	if (target != TarCom && Strength > 0) {
 		IsFiring = false;
 		if (IsProne) {
@@ -1436,7 +1440,7 @@ void InfantryClass::AI(void)
 		}
 	}
 
-	if (Locomotion->Is_Moving_Now() && HeightAGL > 0 && IsOwnedByPlayer && Class->SightRange > 0) {
+	if (Locomotion->Is_Moving_Now() && HeightAGL > 0 && Class->SightRange > 0) {
 		if (!LookTimer) {
 			Look();
 			LookTimer = TICKS_PER_SECOND;
@@ -1645,7 +1649,7 @@ MoveType InfantryClass::Can_Enter_Cell(CellClass const * cellptr, FacingType dir
 			if (Mission == MISSION_ENTER || Mission == MISSION_CAPTURE || Mission == MISSION_SABOTAGE ||
 				((Mission == MISSION_GUARD_AREA || Mission == MISSION_PATROL || Mission == MISSION_GUARD) && Class->IsEngineer)) {
 				if (obj == NavCom || (&Map[(Coord const &)obj->PositionCoord] == NavCom || obj == TarCom)) {
-					if (!IsTethered && !isbridge && Ground[cellptr->Land_Type()].Cost[Class->Speed] == 0) {
+					if (!IsTethered && !isbridge && Rule->Ground[cellptr->Land_Type()].Cost[Class->Speed] == 0) {
 						return(MOVE_NO);
 					}
 					return(MOVE_OK);
@@ -1855,7 +1859,7 @@ MoveType InfantryClass::Can_Enter_Cell(CellClass const * cellptr, FacingType dir
 	/*
 	**	If foot soldiers cannot travel on the cell -- consider it impassable.
 	*/
-	if (/*retval == MOVE_OK &&*/ !IsTethered && !isbridge && Ground[cellptr->Land_Type()].Cost[Class->Speed] == 0) {
+	if (/*retval == MOVE_OK &&*/ !IsTethered && !isbridge && Rule->Ground[cellptr->Land_Type()].Cost[Class->Speed] == 0) {
 
 #ifdef OBSOLETE
 		/*
@@ -1938,13 +1942,11 @@ MoveType InfantryClass::Can_Enter_Cell(CellClass const * cellptr, FacingType dir
  *=============================================================================================*/
 FireErrorType InfantryClass::Can_Fire(AbstractClass * target, int which) const
 {
-	/*
-	**	If a medic is shooting at a healed target, let's declare the target
-	**	illegal so he won't be constantly healing healed infantrymen.
-	*/
+	// A healer refuses a patient it cannot mend and one that is already whole, so that it
+	// does not stand over a finished target healing it forever.
 	if (Combat_Damage() < 0) {
-		InfantryClass * targ = target->As_InfantryClass();
-		if (targ == NULL || targ->HealthRatio >= Rule->ConditionGreen) {
+		TechnoClass const * targ = Dynamic_Cast<TechnoClass const *>((AbstractClass const *)target);
+		if (!Can_Heal(targ) || targ->HealthRatio >= Rule->ConditionGreen) {
 			return(FIRE_ILLEGAL);
 		}
 	}
@@ -2224,9 +2226,7 @@ void InfantryClass::Scatter(Coord const & threat, bool forced, bool nokidding)
 
 		CellClass *cellptr = &Map[_cell];
 
-		/// The parentheses are missing on purpose: the whole sum is the ternary
-		/// condition, not just the bridge term.
-		int z = cellptr->Height + Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0;
+		int z = cellptr->Height + (Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0);
 		Coord destcoord = Destination_Coord();
 		destcoord.Z = z * LEVEL_LEPTON_H;
 
@@ -2295,7 +2295,7 @@ bool InfantryClass::Do_Action(DoType todo, bool force, bool randomize)
 			Set_Rate(MasterDoControls[Doing].Rate);
 		}
 		if (randomize) {
-			Set_Stage(Sim_Random_Pick(0,std::max((int)Class->DoControls[todo].Count, 1) - 1));
+			Set_Stage(Random_Pick(0,std::max((int)Class->DoControls[todo].Count, 1) - 1));
 		} else {
 			Set_Stage(0);
 		}
@@ -2527,7 +2527,7 @@ bool InfantryClass::Unlimbo(Coord const & xcoord, Dir256 facing)
 		**	it actually appears in a cell mapped by the player.
 		*/
 		if (Class->SightRange == 0) {
-			IsDiscoveredByPlayer = false;
+			Forget_Human_Discovery();
 		}
 
 		if (coord.Z <= height + BRIDGE_LEPTON_HEIGHT) {
@@ -2658,7 +2658,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	renovate it.
 	**	However, abort the whole thing if the building is a barrel or mine.
 	*/
-	if (Class->IsEngineer && object->RTTI == RTTI_BUILDING && House->Is_Player_Control()) {
+	if (Class->IsEngineer && object->RTTI == RTTI_BUILDING && House->Is_Player_Commanded()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (!bldg->Considered_Vehicle() || bldg->Class->IsMobileWar) {
 			if (bldg->Class->IsRepairable || bldg->Class->IsMobileWar) {
@@ -2684,23 +2684,18 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 
 	}
 
-	/*
-	**	If this is a medic, and the cursor's over a friendly infantryman,
-	**	execute an action-attack.  In CSII, if this is a mechanic and the
-	**	cursor's over a friendly vehicle, execute an action-attack.
-	*/
-	if (Combat_Damage() < 0 && House->Is_Player_Control()) {
+	// Force-move outranks a healer's offer over a transport, and is the only way to board one.
+	if (Combat_Damage() < 0 && House->Is_Player_Commanded()) {
 		if (House->Is_Ally(object)) {
-			if (object->RTTI == RTTI_INFANTRY) {
-				if (object != this) {
-					if (object->HealthRatio < Rule->ConditionGreen) {
-						return(ACTION_HEAL);
-					}
-				} else {
-					return(ACTION_GUARD_AREA);
-				}
+			if (object == this) {
+				return(ACTION_GUARD_AREA);
 			}
 			const TechnoClass *tech = ::Dynamic_Cast<TechnoClass const *>(object);
+			bool boarding = !disallow_force && tech != NULL && tech->TClass->Max_Passengers() > 0
+				&& (Keyboard->Down(Options.KeyForceMove1) || Keyboard->Down(Options.KeyForceMove2));
+			if (!boarding && Can_Heal(object) && object->HealthRatio < Rule->ConditionGreen) {
+				return(object->RTTI == RTTI_INFANTRY ? ACTION_HEAL : ACTION_GREPAIR);
+			}
 			if (tech == NULL || !tech->TClass->Max_Passengers()) {
 				if (action == ACTION_GUARD_AREA || action == ACTION_MOVE) {
 					return(action);
@@ -2716,19 +2711,19 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	/*
 	**	See if it's a thief attacking an enemy vehicle, let him CAPTURE it.
 	*/
-	if (House->Is_Player_Control() && Class->IsVehicleThief && object->RTTI != RTTI_BUILDING && object->Considered_Vehicle()) {
+	if (House->Is_Player_Commanded() && Class->IsVehicleThief && object->RTTI != RTTI_BUILDING && object->Considered_Vehicle()) {
 		if (object->TClass->IsTrain) {
 			return(ACTION_SELECT);
 		}
-		if (((UnitClass *)object)->House != House) {
-			if (Scen->Special.IsHarvesterImmune && Rule->HarvesterUnit.Is_In_List((UnitTypeClass const *)object)) {
+		if (!House->Is_Ally(object)) {
+			if (Scen->Special.IsHarvesterImmune && Rule->HarvesterUnit.Is_In_List(((UnitClass *)object)->Class)) {
 				return(ACTION_SELECT);
 			}
 			return(ACTION_CAPTURE);
 		}
 	}
 
-	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Control()) {
+	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Commanded()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (bldg->Class->IsHospital) {
 			if (Strength < Class->MaxStrength) {
@@ -2747,7 +2742,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 		}
 	}
 
-	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Control()) {
+	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Commanded()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (bldg->Class->IsArmory) {
 			if (!Veterancy.Is_Elite()) {
@@ -2770,7 +2765,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	See if it's a commando, and if he's attacking a building,
 	**	have him return ACTION_SABOTAGE instead
 	*/
-	if (House->Is_Player_Control() && (Class->IsBomber || Has_Ability(ABILITY_C4)) && action == ACTION_ATTACK && object->RTTI == RTTI_BUILDING && !object->Considered_Vehicle()) {
+	if (House->Is_Player_Commanded() && (Class->IsBomber || Has_Ability(ABILITY_C4)) && action == ACTION_ATTACK && object->RTTI == RTTI_BUILDING && !object->Considered_Vehicle()) {
 		BuildingClass const * obj = (BuildingClass *)object;
 		/*
 		**	Hack: Tanya should shoot barrels, bomb other structures.
@@ -2792,40 +2787,11 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	/*
 	**	Check to see if it can enter a transporter.
 	*/
-	if (action != ACTION_NO_ENTER &&
-		House->Is_Ally(object) &&
-		House->Is_Player_Control() && ::Dynamic_Cast<TechnoClass const *>(object) != NULL &&
-		action != ACTION_ATTACK) {
-
-		TechnoTypeClass const * tclass = object->TClass;
-		if (tclass != NULL && tclass->Max_Passengers() > 0) {
-			bool try_enter = true;
-			if (object->Is_Foot()) {
-				FootClass * foot = (FootClass *)object;
-				if ((foot->Team != NULL && !foot->Team->Class->IsLoadable) || foot->Locomotion->Is_Moving()) {
-					action = ACTION_NO_ENTER;
-					try_enter = false;
-				}
-			}
-
-			if (try_enter) {
-				switch (((InfantryClass *)this)->Transmit_Message(RADIO_CAN_LOAD, (TechnoClass*)object)) {
-					case RADIO_ROGER:
-						action = ACTION_ENTER;
-						break;
-
-					case RADIO_NEGATIVE:
-						action = ACTION_NO_ENTER;
-						break;
-
-					default:
-						break;
-				}
-			}
-		}
+	if (action != ACTION_NO_ENTER && action != ACTION_ATTACK) {
+		action = Transport_Enter_Action(object, action);
 	}
 
-	if (House->Is_Player_Control() && Class->IsCapture) {
+	if (House->Is_Player_Commanded() && Class->IsCapture) {
 		if (action == ACTION_ATTACK) {
 			if (!House->Is_Ally(object) && (
 				(object->RTTI == RTTI_BUILDING && ((BuildingClass *)object)->Class->IsCaptureable) )
@@ -2879,7 +2845,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	If it doesn't know what to do with the object, then just
 	**	say it can't move there.
 	*/
-	if (House->Is_Player_Control() && action == ACTION_NONE) action = ACTION_NOMOVE;
+	if (House->Is_Player_Commanded() && action == ACTION_NONE) action = ACTION_NOMOVE;
 
 	return(action);
 }
@@ -2909,6 +2875,9 @@ bool InfantryClass::Active_Click_With(ActionType action, ObjectClass * object, b
 
 	switch (action) {
 		case ACTION_GREPAIR:
+			action = Combat_Damage() < 0 ? ACTION_ATTACK : ACTION_CAPTURE;
+			break;
+
 		case ACTION_DAMAGE:
 		case ACTION_CAPTURE:
 			action = ACTION_CAPTURE;
@@ -2957,11 +2926,20 @@ const char * InfantryClass::Full_Name(void) const
 		return(Fetch_String(TXT_TECHNICIAN));
 	}
 
-	if (Class->IsDisguised && !House->Is_Player_Control() && Rule->Disguise != NULL) {
-		return(Rule->Disguise->GivenName);
+	if (Class->IsDisguised && !House->Is_Player_Control()) {
+		if (auto disguise = Disguise_Type()) {
+			return(disguise->GivenName);
+		}
 	}
 
 	return(Class->GivenName);
+}
+
+
+InfantryTypeClass const * InfantryClass::Disguise_Type(void) const
+{
+	SideClass const * side = House->Acted_Side();
+	return((side != nullptr && side->Disguise != nullptr) ? side->Disguise : Rule->Disguise);
 }
 
 
@@ -3023,7 +3001,7 @@ int InfantryClass::Do_MISSION_ATTACK(void)
  *=============================================================================================*/
 ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool disallow_force) const
 {
-	if (!House->Is_Player_Control()) {
+	if (!House->Is_Player_Commanded()) {
 		return(ACTION_NONE);
 	}
 
@@ -3033,7 +3011,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 	**	If this is a medic, and the cursor's over a friendly infantryman,
 	**	execute an action-attack.
 	*/
-	if (Combat_Damage() < 0 && House->Is_Player_Control()) {
+	if (Combat_Damage() < 0 && House->Is_Player_Commanded()) {
 		if (action == ACTION_ATTACK) {
 			action = ACTION_GUARD_AREA;
 		}
@@ -3065,7 +3043,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 		}
 	}
 
-	if (Class->IsEngineer && fogged_building != NULL && House->Is_Player_Control()) {
+	if (Class->IsEngineer && fogged_building != NULL && House->Is_Player_Commanded()) {
 
 		/*
 		**	Engineers may repair a destroyed bridge.
@@ -3083,7 +3061,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 		action = ACTION_ATTACK_SUPPORT;
 	}
 
-	if (House->Is_Player_Control() && action == ACTION_NONE && !Class->IsJumpJet) {
+	if (House->Is_Player_Commanded() && action == ACTION_NONE && !Class->IsJumpJet) {
 		action = ACTION_NOMOVE;
 	}
 
@@ -3136,7 +3114,6 @@ ObjectTypeClass const * InfantryClass::Class_Of(void) const
 void InfantryClass::Read_INI(CCINIClass const & ini)
 {
 	InfantryClass	* infantry;			// Working infantry pointer.
-	HousesType		inhouse;			// Infantry house.
 	InfantryType	classid;			// Infantry class.
 	char			buf[128];
 	char			* validation;
@@ -3155,12 +3132,8 @@ void InfantryClass::Read_INI(CCINIClass const & ini)
 		/*
 		**	1st token: house name.
 		*/
-		inhouse = HouseTypeClass::From_Name(strtok(buf, ","));
-		if (inhouse != HOUSE_NONE) {
-			HouseClass * inhousep = House_From_HousesType(inhouse);
-			if (inhousep == NULL) {
-				continue;
-			}
+		HouseClass * inhousep = House_From_Name(strtok(buf, ","));
+		if (inhousep != NULL) {
 
 			/*
 			**	2nd token: infantry type name.
@@ -3538,7 +3511,7 @@ void InfantryClass::Firing_AI(void)
 				case FIRE_ILLEGAL:
 					if (Combat_Damage(primary) < 0) {
 						ObjectClass * targ = dynamic_cast<ObjectClass *>(TarCom);
-						if (Is_Target_Infantry(targ)) {
+						if (Can_Heal(targ)) {
 							if (targ->HealthRatio >= Rule->ConditionGreen) {
 								Assign_Target(NULL);
 							}
@@ -3776,8 +3749,11 @@ void const * InfantryClass::Get_Image_Data(void) const
 	if (Doing == DO_STRUGGLE && Rule->WebbedInfantry != NULL) {
 		return(Rule->WebbedInfantry->Get_Image_Data());
 	}
-	if (!IsOwnedByPlayer && Class->IsDisguised && Rule->Disguise != NULL) {
-		return(Rule->Disguise->ImageData);
+
+	if (!IsOwnedByPlayer && Class->IsDisguised) {
+		if (auto disguise = Disguise_Type()) {
+			return(disguise->ImageData);
+		}
 	}
 	return(BASECLASS::Get_Image_Data());
 }
@@ -3976,8 +3952,8 @@ void InfantryClass::Clear_Occupy_Bit(Coord const & coord)
 /// since the one it is about to be given is the one it was saved with. Post_Load enters it
 /// again once that identity has arrived.
 /// </summary>
-/// <returns>Returns with S_OK if the object was read successfully.</returns>
-HRESULT STDMETHODCALLTYPE InfantryClass::Load(IStream * stream)
+/// <returns>bool; Was the record read whole?</returns>
+bool InfantryClass::Load(SaveStreamClass & stream)
 {
 	TargetTracker.Remove_Index(Fetch_ID());
 	return(BASECLASS::Load(stream));
@@ -4109,14 +4085,17 @@ void InfantryClass::Do_Idle(int which)
 void InfantryClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
+	if (Class != NULL) crc(Class->Fetch_ID());
 	crc(Doing);
 	crc((int)Comment);
 	crc(Fear);
+	crc(IsBerzerk);
 	crc(IsTechnician);
 	crc(IsStoked);
 	crc(IsProne);
 	crc(IsZoneCheat);
-	crc(WasSelected);
+	crc((int)ProneStruggleTimer);
+	crc((int)LookTimer);
 }
 
 
@@ -4187,15 +4166,15 @@ bool InfantryClass::JumpJet_To_Walk(void)
 	if (path_length >= 4) return(false);
 
 	if (Is_JumpJet()) {
-		IPiggybackPtr piggy(Locomotion);
+		IPiggyback * piggy = Piggyback_Of(Locomotion.get());
 		if (piggy != NULL && !piggy->Is_Piggybacking()) {
-			ILocomotionPtr walk(CLSID_WalkLocomotion);
+			std::unique_ptr<ILocomotion> walk = Create_Locomotor(ClassID_WalkLocomotion);
 			walk->Link_To_Object(this);
-			piggy = IPiggybackPtr(walk);
+			piggy = Piggyback_Of(walk.get());
 			if (piggy != NULL) {
 				Path[0] = FACING_NONE;
 				piggy->Begin_Piggyback(Locomotion);
-				Locomotion = walk;
+				Locomotion = std::move(walk);
 				Locomotion->Move_To(NavCom->Center_Coord());
 				return(true);
 			}
@@ -4230,10 +4209,8 @@ bool InfantryClass::Is_JumpJet(void) const
 		return(false);
 	}
 
-	IPersistPtr persist(Locomotion);
-	CLSID clsid;
-	persist->GetClassID(&clsid);
-	return((clsid == CLSID_JumpjetLocomotion) ? true : false);
+	ClassID const clsid = Locomotion_Class_ID(Locomotion.get());
+	return((clsid == ClassID_JumpjetLocomotion) ? true : false);
 }
 
 
@@ -4336,18 +4313,9 @@ int InfantryClass::Do_MISSION_GUARD(void)
 }
 
 
-/// <summary>
-/// Fetches the class identifier used to persist this object.
-/// The save system records this identifier alongside the object data so that the
-/// correct kind of object can be created again when the stream is read back.
-/// </summary>
-/// <param name="retval">Pointer to the buffer to fill in with the class identifier.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no buffer was supplied.</returns>
-HRESULT STDMETHODCALLTYPE InfantryClass::GetClassID(CLSID * retval)
+ClassID InfantryClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_InfantryClass;
-	return(S_OK);
+	return(ClassID_InfantryClass);
 }
 
 

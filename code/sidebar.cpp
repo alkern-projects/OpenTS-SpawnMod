@@ -84,9 +84,10 @@
 #include "_rules.h"
 #include "_surface.h"
 #include "_tooltip.h"
+#include "_ui.h"
 #include "bench.h"
 #include "building.h"
-#include "cctooltip.h"
+#include "builtype.h"
 #include "conquer.h"
 #include "convert.h"
 #include "data.h"
@@ -100,7 +101,7 @@
 #include "goptions.h"
 #include "house.h"
 #include "incdec.h"
-#include "language\language.h"
+#include "language/language.h"
 #include "map.h"
 #include "mixfile.h"
 #include "movie.h"
@@ -114,6 +115,10 @@
 #include "super.h"
 #include "suprtype.h"
 #include "surface.h"
+#include "techtype.h"
+#include "ui/uishell.h"
+#include "uitooltip.h"
+#include "utf8.h"
 #include "voc.h"
 #include "vox.h"
 
@@ -121,6 +126,8 @@
 #include "color.hh"
 
 #include <algorithm>
+#include <compare>
+#include <format>
 
 ShapeSet const * SidebarClass::SidebarShape = NULL;
 ShapeSet const * SidebarClass::SidebarMiddleShape = NULL;
@@ -166,6 +173,109 @@ ShapeSet const * SidebarClass::StripClass::RechargeClockShapes;
 ShapeSet const * SidebarClass::StripClass::DarkenShapes;
 
 void Print_Cameo_Text(char const * string, Point2D const & point, Rect const & cliprect, int maxlinelen);
+
+
+enum CameoCategoryType {
+	CAMEO_CATEGORY_SUPERWEAPON,
+	CAMEO_CATEGORY_INFANTRY,
+	CAMEO_CATEGORY_AIRCRAFT,
+	CAMEO_CATEGORY_UNIT,
+	CAMEO_CATEGORY_BUILDING,
+	CAMEO_CATEGORY_OTHER
+};
+
+enum CameoGroupType {
+	CAMEO_GROUP_NORMAL,
+	CAMEO_GROUP_WALL,
+	CAMEO_GROUP_GATE,
+	CAMEO_GROUP_DEFENSE
+};
+
+/*
+ * The place a cameo takes on its strip. The members are compared in declaration order, so
+ * that order is the ordering rule the sidebar publishes.
+ */
+struct CameoOrderType {
+	int Category;
+	int SortOrder;
+	int Group;
+	int RulesIndex;
+	int Type;
+
+	auto operator<=>(CameoOrderType const &) const = default;
+};
+
+struct CameoSortType {
+	CameoOrderType Order;
+	SidebarClass::StripClass::BuildType Entry;
+};
+
+
+static CameoOrderType Cameo_Order(SidebarClass::StripClass::BuildType const & entry)
+{
+	CameoOrderType order;
+
+	order.Category = CAMEO_CATEGORY_OTHER;
+	order.SortOrder = 0;
+	order.Group = CAMEO_GROUP_NORMAL;
+	order.RulesIndex = entry.BuildableID;
+	order.Type = entry.BuildableType;
+
+	// A super weapon has no techno type, and a scenario trigger may name one the rules dropped.
+	if (entry.BuildableType == RTTI_SPECIAL) {
+		order.Category = CAMEO_CATEGORY_SUPERWEAPON;
+		if ((unsigned)entry.BuildableID < (unsigned)SuperWeaponTypes.Count()) {
+			order.SortOrder = SuperWeaponTypes[entry.BuildableID]->CameoSortOrder;
+		}
+		return(order);
+	}
+
+	switch (entry.BuildableType) {
+		case RTTI_INFANTRYTYPE:
+		case RTTI_INFANTRY:
+			order.Category = CAMEO_CATEGORY_INFANTRY;
+			break;
+
+		case RTTI_AIRCRAFTTYPE:
+		case RTTI_AIRCRAFT:
+			order.Category = CAMEO_CATEGORY_AIRCRAFT;
+			break;
+
+		case RTTI_UNITTYPE:
+		case RTTI_UNIT:
+			order.Category = CAMEO_CATEGORY_UNIT;
+			break;
+
+		case RTTI_BUILDINGTYPE:
+		case RTTI_BUILDING:
+			order.Category = CAMEO_CATEGORY_BUILDING;
+			break;
+
+		default:
+			break;
+	}
+
+	TechnoTypeClass const * tech = Fetch_Techno_Type(entry.BuildableType, entry.BuildableID);
+	if (tech == NULL) {
+		return(order);
+	}
+
+	order.SortOrder = tech->CameoSortOrder;
+
+	if (order.Category == CAMEO_CATEGORY_BUILDING) {
+		BuildingTypeClass const * building = (BuildingTypeClass const *)tech;
+
+		if (building->IsWall || building->IsFirestormWall || building->IsLaserFence || building->IsLaserFencePost) {
+			order.Group = CAMEO_GROUP_WALL;
+		} else if (building->IsGate) {
+			order.Group = CAMEO_GROUP_GATE;
+		} else if (building->IsSortCameoAsBaseDefense) {
+			order.Group = CAMEO_GROUP_DEFENSE;
+		}
+	}
+
+	return(order);
+}
 
 
 /// <summary>
@@ -516,6 +626,23 @@ bool SidebarClass::Factory_Link(FactoryClass * factory, RTTIType type, int id)
 }
 
 
+/// <summary>
+/// Reports whether an object type is offered on either side strip.
+/// </summary>
+bool SidebarClass::Is_On_Sidebar(RTTIType type, int id) const
+{
+	for (int column = 0; column < COLUMNS; column++) {
+		StripClass const & strip = Column[column];
+		for (int index = 0; index < strip.BuildableCount; index++) {
+			if (strip.Buildables[index].BuildableType == type && strip.Buildables[index].BuildableID == id) {
+				return(true);
+			}
+		}
+	}
+	return(false);
+}
+
+
 /***********************************************************************************************
  * SidebarClass::Activate_Repair -- Controls the repair button on the sidebar.                 *
  *                                                                                             *
@@ -714,7 +841,7 @@ bool SidebarClass::Add(RTTIType type, int id)
  *=============================================================================================*/
 bool SidebarClass::Scroll(bool up, int column)
 {
-	if (_dialog_count != 0) {
+	if (UIShell.Screen_Shown()) {
 		return(false);
 	}
 
@@ -1070,9 +1197,6 @@ bool SidebarClass::Activate(int control)
 {
 	bool old = IsSidebarActive;
 
-	if (Session.Play && Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH)
-		return(old);
-
 	/*
 	**	Determine the new state of the sidebar.
 	*/
@@ -1161,6 +1285,7 @@ SidebarClass::StripClass::StripClass(InitClass const &) :
 	ObjectRect(RECT_NONE),
 	ID(0),
 	IsToRedraw(true),
+	IsToSort(true),
 	IsBuilding(false),
 	IsScrollingDown(false),
 	IsScrolling(false),
@@ -1241,6 +1366,7 @@ void SidebarClass::StripClass::Init_Clear(void)
 	IsScrollingDown = false;
 	IsScrolling = false;
 	IsBuilding = false;
+	IsToSort = true;
 	Flasher = -1;
 	TopIndex = 0;
 	Slid = 0;
@@ -1387,6 +1513,7 @@ bool SidebarClass::StripClass::Add(RTTIType type, int id)
 		Buildables[BuildableCount].BuildableID = id;
 		BuildableCount++;
 		IsToRedraw = true;
+		IsToSort = true;
 		return(true);
 	}
 	return(false);
@@ -1492,6 +1619,16 @@ bool SidebarClass::StripClass::AI(KeyNumType & input, Point2D const & xy)
 {
 	KeyNumType key = KeyNumType(input & ~KN_UNK);
 	bool redraw = false;
+
+	// Ordering waits out a slide so that the strip never moves under a scroll in progress.
+	if (IsToSort && !IsScrolling) {
+		if (Options.SidebarSorting) {
+			Sort();
+			redraw = true;
+		} else {
+			IsToSort = false;
+		}
+	}
 
 	/*
 	**	If this is scroll button for this side strip, then scroll the strip as
@@ -1660,14 +1797,22 @@ bool SidebarClass::StripClass::AI(KeyNumType & input, Point2D const & xy)
 /// <returns>Returns with a pointer to the help text, or NULL if that slot is empty.</returns>
 char const * SidebarClass::StripClass::Help_Text(int id)
 {
-	static char _buffer[84];
+	static std::string text = "";
 
 	int i = id + TopIndex;
 
 	if (GameActive) {
 		if (i < BuildableCount) {
 			if (Buildables[i].BuildableType == RTTI_SPECIAL) {
-				return(SuperWeaponTypes[Buildables[i].BuildableID]->Full_Name());
+				auto superweapon = SuperWeaponTypes[Buildables[i].BuildableID];
+
+				if (superweapon->Description.empty()) {
+					return(superweapon->Full_Name());
+				}
+
+				std::string_view fullName = superweapon->Full_Name();
+				text = std::vformat(Fetch_String(TXT_SUPERWEAPON_TOOLTIP), std::make_format_args(fullName, superweapon->Description));
+				return(text.c_str());
 			}
 
 			TechnoTypeClass const * choice = Fetch_Techno_Type(Buildables[i].BuildableType, Buildables[i].BuildableID);
@@ -1675,13 +1820,16 @@ char const * SidebarClass::StripClass::Help_Text(int id)
 				return(NULL);
 			}
 
-			if (Map.IsCameoText) {
-				sprintf(_buffer, Fetch_String(TXT_MONEY_FORMAT_1), choice->Cost_Of(PlayerPtr));
+			std::string_view fullName = choice->Full_Name();
+			int cost = choice->Cost_Of(PlayerPtr);
+
+			if (choice->Description.empty()) {
+				text = std::vformat(Fetch_String(TXT_MONEY_FORMAT_1), std::make_format_args(fullName, cost));
 			} else {
-				sprintf(_buffer, Fetch_String(TXT_MONEY_FORMAT_2), choice->Full_Name(), choice->Cost_Of(PlayerPtr));
+				text = std::vformat(Fetch_String(TXT_MONEY_FORMAT_2), std::make_format_args(fullName, cost, choice->Description));
 			}
 
-			return(_buffer);
+			return(text.c_str());
 		}
 	}
 
@@ -1974,7 +2122,7 @@ bool SidebarClass::StripClass::Recalc(void)
 		TechnoTypeClass const * tech = Fetch_Techno_Type(Buildables[index].BuildableType, Buildables[index].BuildableID);
 		if (tech != NULL) {
 			BuildingClass const * who = tech->Who_Can_Build_Me(true, false, false, PlayerPtr);
-			ok = who != NULL && who->House->Can_Build(tech, true, true);
+			ok = who != NULL && who->House->Can_Build(tech, !Rule->IsRecheckPrerequisites, true);
 		} else {
 			if ((unsigned)Buildables[index].BuildableID < (unsigned)PlayerPtr->SuperWeapon.Count()) {
 				ok = PlayerPtr->SuperWeapon[Buildables[index].BuildableID]->Is_Present();
@@ -1984,6 +2132,16 @@ bool SidebarClass::StripClass::Recalc(void)
 		}
 
 		if (!ok) {
+			// This sweep runs for the local player alone, so the abandon travels as an event.
+			if (Rule->IsRecheckPrerequisites && tech != NULL) {
+				FactoryClass * fptr = PlayerPtr->Fetch_Factory(Buildables[index].BuildableType);
+				int pending = (fptr != NULL) ? fptr->Total(tech) : 0;
+				if (pending > 0) {
+					OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::ABANDON_COUNT,
+							Buildables[index].BuildableType, Buildables[index].BuildableID, pending));
+				}
+			}
+
 			for (int i = 0; i < max_visible; i++) {
 				if (unshifted[i] == Buildables[index]) {
 					unshifted[i] = BuildType(0, RTTI_NONE);
@@ -2037,6 +2195,63 @@ bool SidebarClass::StripClass::Recalc(void)
 
 	delete[] unshifted;
 	return(redraw);
+}
+
+
+/// <summary>
+/// Puts this strip's entries into the order the sidebar specifies.
+/// A strip that has been scrolled keeps the cameo on its top row there. The order is a
+/// display concern only; membership and production are untouched.
+/// </summary>
+void SidebarClass::StripClass::Sort(void)
+{
+	IsToSort = false;
+
+	if (BuildableCount < 2) {
+		return;
+	}
+
+	BuildType const anchor = Buildables[std::max(0, std::min(TopIndex, BuildableCount - 1))];
+
+	CameoSortType sorted[MAX_BUILDABLES];
+	for (int index = 0; index < BuildableCount; index++) {
+		sorted[index].Order = Cameo_Order(Buildables[index]);
+		sorted[index].Entry = Buildables[index];
+	}
+
+	std::sort(&sorted[0], &sorted[BuildableCount], [](CameoSortType const & left, CameoSortType const & right) {
+		return(left.Order < right.Order);
+	});
+
+	bool moved = false;
+	for (int index = 0; index < BuildableCount; index++) {
+		if (Buildables[index] != sorted[index].Entry) {
+			moved = true;
+		}
+		Buildables[index] = sorted[index].Entry;
+	}
+
+	if (!moved) {
+		return;
+	}
+
+	// A strip resting at its top stays there rather than following what was on that row.
+	if (TopIndex > 0) {
+		for (int index = 0; index < BuildableCount; index++) {
+			if (Buildables[index] == anchor) {
+				TopIndex = index;
+				break;
+			}
+		}
+	}
+	TopIndex = std::max(0, std::min(TopIndex, BuildableCount - Map.Max_Visible()));
+
+	// A tooltip on screen holds a copy of its text and outlives the cameo it describes.
+	if (ToolTips != NULL) {
+		ToolTips->Reset_Current();
+	}
+
+	Flag_To_Redraw();
 }
 
 
@@ -2277,7 +2492,7 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 						} else {
 							Speak(VOX_BUILDING);
 						}
-						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, Strip->Buildables[index].BuildableType, Strip->Buildables[index].BuildableID));
+						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
 					}
 
 				} else {
@@ -2317,7 +2532,7 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 						bool batch = otype != RTTI_BUILDINGTYPE && (Keyboard->Down(Options.KeySelect1) || Keyboard->Down(Options.KeySelect2));
 						int count = batch ? 5 : 1;
 						for (int n = 0; n < count; n++) {
-							OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, Strip->Buildables[index].BuildableType, Strip->Buildables[index].BuildableID));
+							OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
 						}
 					}
 				}
@@ -2467,46 +2682,6 @@ bool SidebarClass::StripClass::Abandon_Production(FactoryClass const * factory)
 		IsBuilding = false;
 	}
 	return(abandon);
-}
-
-
-/***********************************************************************************************
- * SidebarClass::Zoom_Mode_Control -- Handles the zoom mode toggle operation.                  *
- *                                                                                             *
- *    This is the function that is called when the map button is pressed. It will toggle       *
- *    between the different modes that the radar map can assume.                               *
- *                                                                                             *
- * INPUT:   none                                                                               *
- *                                                                                             *
- * OUTPUT:  none                                                                               *
- *                                                                                             *
- * WARNINGS:   none                                                                            *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   07/31/1996 JLB : Created.                                                                 *
- *=============================================================================================*/
-void SidebarClass::Zoom_Mode_Control(void)
-{
-	/*
-	**	If radar is active, cycle as follows:
-	**	Zoomed => not zoomed
-	**	not zoomed => player status (multiplayer only)
-	**	player status => radar spying readout
-	**	radar spying readout => zoomed
-	*/
-	if (Session.Type!=GAME_NORMAL) {
-		if (Is_Radar_Existing()) {
-			if (Is_Player_Names()) {
-				Radar_Activate(1);
-				return;
-			}
-		} else if (Is_Player_Names()) {
-			Radar_Activate(0);
-			return;
-		}
-
-		Radar_Activate(2);
-	}
 }
 
 
@@ -2700,9 +2875,10 @@ void Print_Cameo_Text(char const * string, Point2D const & point, Rect const & c
 				/*
 				**	While the current line is less then the max length...
 				*/
-				int linelen = font->Char_Pixel_Width(buffer[len]);
-				while (linelen <= maxlinelen && len-- > 0) {
-					linelen += font->Char_Pixel_Width(buffer[len]);
+				int linelen = font->Char_Pixel_Width(UTF8::Peek(buffer + len));
+				while (linelen <= maxlinelen && len > 0) {
+					len = (int)(UTF8::Previous(buffer, buffer + len) - buffer);
+					linelen += font->Char_Pixel_Width(UTF8::Peek(buffer + len));
 				}
 
 				/*
@@ -2710,8 +2886,9 @@ void Print_Cameo_Text(char const * string, Point2D const & point, Rect const & c
 				*/
 				while (linelen > maxlinelen) {
 					while (buffer[len] != ' ' && buffer[len] != '-' && buffer[len] != '\0') {
-						linelen -= font->Char_Pixel_Width(buffer[len]);
-						len++;
+						int length;
+						linelen -= font->Char_Pixel_Width(UTF8::Peek(buffer + len, length));
+						len += length;
 					}
 
 					if (buffer[len] == '\0') {
@@ -2723,7 +2900,7 @@ void Print_Cameo_Text(char const * string, Point2D const & point, Rect const & c
 						break;
 					}
 
-					linelen -= font->Char_Pixel_Width(buffer[len]);
+					linelen -= font->Char_Pixel_Width(UTF8::Peek(buffer + len));
 					len++;
 				}
 
@@ -2800,6 +2977,9 @@ void SidebarClass::StripClass::Serialize(SaveStreamClass & stream)
 	 * is, both established by the sidebar constructor and Init_IO for the current screen.
 	 *
 	 * not saved: IsToRedraw -- a redraw flag; the load asks for a complete draw anyway.
+	 *
+	 * not saved: IsToSort -- raised on load below, because the rules and the ordering setting
+	 * can both differ from the ones the game was saved under.
 	 */
 	stream.Serialize(IsBuilding);
 	stream.Serialize(IsScrollingDown);
@@ -2811,6 +2991,10 @@ void SidebarClass::StripClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(LastSlid);
 	stream.Serialize(BuildableCount);
 	stream.Serialize(Buildables);
+
+	if (stream.Is_Loading()) {
+		IsToSort = true;
+	}
 
 	/*
 	 * not saved: LogoShapes, ClockShapes, RechargeClockShapes, DarkenShapes, UpButton,

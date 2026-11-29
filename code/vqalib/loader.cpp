@@ -66,6 +66,8 @@
 #include <stdio.h>
 #include <memory.h>
 #include "vqaplayp.h"
+#include "../lcw.h"
+#include "audio/audiodecode.h"
 
 /*---------------------------------------------------------------------------
  * PRIVATE DECLARATIONS
@@ -130,7 +132,7 @@ VQABool VQA_IsFrameStartOfLoop(VQAHandleP *vqap, long framenum);
 long VQA_ReloadPalette(VQAHandleP *vqap, long framenum, int force);
 _STATIC long VQA_LoadLoop(VQAHandleP *vqap, long framenum);
 
-long __cdecl Memory_VQA_Stream_Handler(VQAHandle *vqa, long action, void *buffer, long nbytes);
+intptr_t __cdecl Memory_VQA_Stream_Handler(VQAHandle *vqa, long action, void *buffer, long nbytes);
 _STATIC long VQA_LoadFrame_Internal(VQAHandleP *vqap, long flags);
 
 long VQA_SeekGroup(VQAHandleP *vqap, long framenum, long groupsize, VQABool preloadaudio, VQABool reset_state, VQABool &skipcodebook);
@@ -210,7 +212,7 @@ long VQA_LoadFrame(VQAHandleP *vqap, long flags)
 		cache = &vqap->LoopCache;
 		if (frame == vqap->LoopStartFrame0 && vqap->LoopID != cache->ID) {
 			if (frame != cache->Min) {
-				cache->Buffer = (char *)foffset;
+				cache->FileOffset = foffset;
 				cache->Bytes = 0;
 				cache->Offset = 0;
 			}
@@ -245,7 +247,7 @@ long VQA_LoadFrame(VQAHandleP *vqap, long flags)
 		}
 		if ( frame >= cache->Min && frame <= cache->Max )
 		{
-			if (foffset == (long)cache->Buffer + cache->Bytes) {
+			if (foffset == cache->FileOffset + cache->Bytes) {
 				if (frame < vqap->NumFrames - 1) {
 					tocache = VQAFRAME_OFFSET(foff[frame + 1]) - foffset;
 				} else {
@@ -267,10 +269,10 @@ long VQA_LoadFrame(VQAHandleP *vqap, long flags)
 				}
 			}
 
-			if ( foffset < (long)cache->Buffer + cache->Bytes )
+			if ( foffset < cache->FileOffset + cache->Bytes )
 			{
 				restore_handler = true;
-				cache->Offset = foffset - (long)cache->Buffer;
+				cache->Offset = foffset - cache->FileOffset;
 				oldhandler = config->StreamHandler;
 				config->StreamHandler = Memory_VQA_Stream_Handler;
 			}
@@ -304,6 +306,7 @@ struct VQASN2J {
 	short index2;
 	long  predicted2;
 };
+static_assert(sizeof(VQASN2J) == 12, "the SN2J chunk is 12 bytes on disk");
 #pragma pack(pop)
 
 
@@ -1068,7 +1071,7 @@ long VQA_SeekLoop(VQAHandleP *vqap, long framenum, long flags)
 	foff = vqap->Foff;
 
 	if ((vqap->AltBufferFlags & VQAABUFF_ALTLOOP) && framenum == cache->Min && cache->Bytes != 0) {
-		if ((long)(unsigned char *)cache->Buffer + cache->Bytes <= (long)(unsigned char *)VQAFRAME_OFFSET(foff[vqap->LoopEndFrameMode2])) {
+		if (cache->FileOffset + cache->Bytes <= (long)VQAFRAME_OFFSET(foff[vqap->LoopEndFrameMode2])) {
 			needs_seek = true;
 		}
 		cache->Offset = 0;
@@ -1081,7 +1084,7 @@ long VQA_SeekLoop(VQAHandleP *vqap, long framenum, long flags)
 	}
 
 	if (rc == VQAERR_NONE) {
-		if (needs_seek && vqap->Config.StreamHandler((VQAHandle *)vqap, VQACMD_SEEKPEEK, 0, long((int)cache->Buffer + cache->Bytes)) != 0) {
+		if (needs_seek && vqap->Config.StreamHandler((VQAHandle *)vqap, VQACMD_SEEKPEEK, 0, cache->FileOffset + cache->Bytes) != 0) {
 			return(VQAERR_SEEK);
 		}
 	}
@@ -1725,17 +1728,6 @@ long Load_VQF(VQAHandleP *vqap, unsigned long frame_iffsize, char flags)
 				if (Load_CPLZ(vqap, iffsize) != VQAERR_NONE) {
 					return(VQAERR_READ);
 				}
-
-				#if 0
-				/* If this is the first occurance of a palette then store it now.
-				 * This functionality is needed for Monopoly!
-				 */
-				if (drawer->CurPalSize == 0) {
-					drawer->CurPalSize = VQA_LCW_Uncompress((char *)curframe->Palette
-							+ curframe->PalOffset, (char *)drawer->Palette_24,
-							vqap->Max_Pal_Size);
-				}
-				#endif
 
 				/* Flag this frame as having a palette. */
 				curframe->Flags |= VQAFRMF_PALETTE;
@@ -3077,7 +3069,7 @@ long Load_CPLZ(VQAHandleP *vqap, unsigned long iffsize)
 	}
 
 	if (vqap->PaletteInfo.Header.Count == 1) {
-		curframe->PaletteSize = VQA_LCW_Uncompress((char *)(curframe->Palette + curframe->PalOffset), (char *)curframe->Palette, vqap->Max_Pal_Size);
+		curframe->PaletteSize = LCW_Uncomp((char *)(curframe->Palette + curframe->PalOffset), (char *)curframe->Palette, vqap->Max_Pal_Size);
 		curframe->Flags &= ~VQAFRMF_PALCOMP;
 		memcpy(drawer->Palette_24, curframe->Palette, curframe->PaletteSize);
 		drawer->CurPalSize = curframe->PaletteSize;
@@ -3298,6 +3290,16 @@ long Load_SND0(VQAHandleP *vqap, unsigned long iffsize)
 *
 ****************************************************************************/
 
+/* Decodes a ZAP audio frame in place; a frame that does not decode to its
+ * stated size plays as silence. */
+static void Unzap_Frame(unsigned char const *loadbuf, unsigned long padsize, unsigned char *dest, unsigned long uncompsize)
+{
+	if (!Aud_Decode_Westwood(loadbuf, (unsigned)padsize, dest, (unsigned)uncompsize)) {
+		memset(dest, 0x80, uncompsize);
+	}
+}
+
+
 long Load_SND1(VQAHandleP *vqap, unsigned long iffsize)
 {
 	VQAAudio      *audio;
@@ -3362,7 +3364,7 @@ long Load_SND1(VQAHandleP *vqap, unsigned long iffsize)
 			}
 
 			/* Uncompress the audio frame. */
-			AudioUnzap(loadbuf, audio->Buffer, zap.UnCompSize);
+			Unzap_Frame(loadbuf, padsize, audio->Buffer, zap.UnCompSize);
 		}
 
 		/* Set buffer positions & flags */
@@ -3394,7 +3396,7 @@ long Load_SND1(VQAHandleP *vqap, unsigned long iffsize)
 		}
 
 		/* Uncompress the audio frame. */
-		AudioUnzap(loadbuf, audio->TempBuf, zap.UnCompSize);
+		Unzap_Frame(loadbuf, padsize, audio->TempBuf, zap.UnCompSize);
 	}
 
 	/* Set the TempBufLen */
@@ -3529,6 +3531,7 @@ long Load_SN2J(VQAHandleP *vqap, unsigned long iffsize)
 		unsigned short wIndex2;
 		unsigned int dwPredicted2;
 	} data;
+	static_assert(sizeof(SNJ2Struct) == 12, "the SN2J chunk is 12 bytes on disk");
 	#pragma pack(pop)
 
 	#if(VQAVOC_ON && VQAAUDIO_ON)

@@ -34,13 +34,22 @@
 
 #include "ccini.h"
 #include "face.h"
+#include "mission.h"
 
+#include "anim.hh"
+#include "crate.hh"
 #include "diff.hh"
+#include "ground.hh"
+#include "land.hh"
+#include "mission.hh"
+
+#include <vector>
 
 class AircraftTypeClass;
 class AnimTypeClass;
 class BuildingTypeClass;
 class BulletTypeClass;
+class CRCEngine;
 class InfantryTypeClass;
 class OverlayTypeClass;
 class ParticleSystemTypeClass;
@@ -51,6 +60,11 @@ class VoxelAnimTypeClass;
 class WarheadTypeClass;
 class TerrainTypeClass;
 class WeaponTypeClass;
+
+namespace StateHash
+{
+	struct Checkpoint;
+}
 
 class DifficultyClass
 {
@@ -70,7 +84,7 @@ class DifficultyClass
 		bool IsWallDestroyer;
 		bool IsContentScan;
 
-		/// Carries one difficulty level's settings to or from a save game.
+		// Carries one difficulty level's settings to or from a save game.
 		template<typename S>
 		void Serialize(S & stream)
 		{
@@ -96,6 +110,7 @@ class RulesClass
 		~RulesClass(void);
 
 		void Initialize(CCINIClass const & ini);
+		void Set_Baseline(void) const;
 
 		bool Addition(CCINIClass const & ini);
 
@@ -115,6 +130,7 @@ class RulesClass
 		bool Do_VehicleTypes(CCINIClass const & ini);
 		bool Do_AircraftTypes(CCINIClass const & ini);
 		bool Do_Sides(CCINIClass const & ini);
+		bool Do_Theaters(CCINIClass const & ini);
 		bool Do_SuperWeaponTypes(CCINIClass const & ini);
 		bool Do_BuildingTypes(CCINIClass const & ini);
 		bool Do_TerrainTypes(CCINIClass const & ini);
@@ -123,9 +139,11 @@ class RulesClass
 		bool Do_OverlayTypes(CCINIClass const & ini);
 		bool Do_AnimTypes(CCINIClass const & ini);
 		bool Do_VoxelAnimTypes(CCINIClass const & ini);
+		bool Do_WeaponTypes(CCINIClass const & ini);
 		bool Do_WarheadTypes(CCINIClass const & ini);
 		bool Do_ParticleTypes(CCINIClass const & ini);
 		bool Do_ParticleSystemTypes(CCINIClass const & ini);
+		bool Do_Tiberiums(CCINIClass const & ini);
 
 		bool AI(CCINIClass const & ini);
 		bool Powerups(CCINIClass const & ini);
@@ -136,10 +154,11 @@ class RulesClass
 		bool Do_Movies(CCINIClass const & ini);
 		bool Objects(CCINIClass const & ini);
 
-		void Save(IStream * stream);
-		void Load(IStream * stream);
+		void Save(SaveStreamClass & stream);
+		void Load(SaveStreamClass & stream);
 
 		void Serialize(SaveStreamClass & stream);
+		void Compute_CRC(CRCEngine & crc, std::vector<StateHash::Checkpoint> * checkpoints = nullptr) const;
 
 		void Detach(AbstractClass const * target, bool all = true);
 
@@ -515,10 +534,15 @@ class RulesClass
 		double MinLowPowerProductionSpeed;
 
 		/*
-		 * This weights the build time discount a house earns for owning more than one
-		 * factory of the appropriate kind. If zero, then extra factories grant none.
+		 * Each factory of the appropriate kind past the first multiplies the build time by
+		 * this. Zero or below grants no discount.
 		 */
 		double MultipleFactory;
+
+		/*
+		 * This caps how many factories count toward that discount. Zero leaves it uncapped.
+		 */
+		int MultipleFactoryCap;
 
 		/*
 		 * This controls how widely a meteor impact deforms the terrain (0 - 4). Zero
@@ -1087,6 +1111,10 @@ class RulesClass
 		 */
 		bool AIDetectDisguise;
 
+		// A Short Game fire sale keeps one structure while the house's forces count at least the threshold.
+		int FireSaleKeepThreshold;
+		int FireSaleStructureWeight;
+
 		/*
 		 * This caps the anti-air, anti-armor and anti-infantry ratings worked out for a
 		 * base defense, so one exceptional weapon cannot dominate the computer's choice.
@@ -1094,10 +1122,11 @@ class RulesClass
 		int MaximumBaseDefenseValue;
 
 		/*
-		 * This is the unit that deploys into a construction yard -- the MCV. A house
-		 * with neither a base nor one of these has lost.
+		 * These are the units that deploy into a construction yard -- the MCVs, one per
+		 * country where a rules set gives each its own. A house with neither a base nor one
+		 * of these has lost.
 		 */
-		UnitTypeClass const * BaseUnit;
+		TypeList<UnitTypeClass const *> BaseUnit;
 
 		/*
 		 * These are the unit types that count as harvesters, listed so that the game can
@@ -1459,6 +1488,22 @@ class RulesClass
 		int SoloCrateMoney;
 
 		/*
+		 * A money crate that pays its [Powerups] value adds up to this many credits to it at random.
+		 */
+		int CrateMoneyBonus;
+
+		/*
+		 * These let an armor or firepower crate upgrade an object that a crate of the same
+		 * kind already upgraded.
+		 */
+		bool IsArmorCrateStacking;
+		bool IsFirepowerCrateStacking;
+
+		// These modes leave repeat eligibility unchanged.
+		bool IsArmorCrateStackingAdditive;
+		bool IsFirepowerCrateStackingAdditive;
+
+		/*
 		 * This is the strength given to a terrain object that declares none of its own
 		 * -- trees, mostly.
 		 */
@@ -1777,12 +1822,12 @@ class RulesClass
 		 * The time quake will do this percentage of damage to all units and buildings
 		 * in the game. The number is expressed as a floating point percentage.
 		 */
-		double QuakeDamagePercent;
+		double QuakeDamagePercent = 0.0;
 
 		/*
 		**	Percentage chance that a time quake will occur with each chronoshift use.
 		*/
-		double QuakeChance;
+		double QuakeChance = 0.0;
 
 		/*
 		**	Ore (Tiberium) growth rate. The value is the number of minutes between
@@ -1832,9 +1877,6 @@ class RulesClass
 		**	gets to this level or below, it will be displayed in red.
 		*/
 		double TimerWarning;
-
-		/// Unused
-		int TiberiumTransmogrify;
 
 		/*
 		**	This specifies the minutes of delay between recharges for these
@@ -1896,6 +1938,15 @@ class RulesClass
 		double RepairRate;
 		double URepairRate;
 		double IRepairRate;
+
+		/*
+		 * Self healing reads these rather than RepairRate and ConditionYellow; a rate or
+		 * cap below zero falls back to the setting it replaces, and a step below one is
+		 * raised to one, so nothing here switches healing off.
+		 */
+		int SelfHealStep;
+		double SelfHealRate;
+		double SelfHealCap;
 
 		/*
 		 * These floating point values are used to determine the status (health bar
@@ -2064,6 +2115,19 @@ class RulesClass
 		bool IsCurleyShuffle;
 
 		/*
+		 * If true, then a construction yard produces for every country of a type's Owner list
+		 * rather than for the country it was built by, which is what a rules set with one MCV
+		 * per faction needs once an MCV comes out of a captured factory.
+		 */
+		bool IsMultiMCV;
+
+		/*
+		 * If true, the sidebar also rechecks prerequisites and tech level, cancelling production
+		 * of anything that fails.
+		 */
+		bool IsRecheckPrerequisites;
+
+		/*
 		 * If the fog is to be blended evenly into the terrain beneath it, then this flag
 		 * will be true. Otherwise the fog is dithered on, covering every other pixel in a
 		 * checkerboard so that half the terrain still shows through.
@@ -2163,6 +2227,9 @@ class RulesClass
 		bool IsMPCaptureTheFlag;
 		bool IsMPBridgeDestruction;
 
+		// With build-off-ally on, false narrows the ally anchors to construction yards.
+		bool IsMPBuildOffAllyAnyStructure;
+
 		/*
 		 * If the computer is allowed to wall in its base, then these flags will be
 		 * true. A Nod house needs both; any other side needs only the general one.
@@ -2220,4 +2287,51 @@ class RulesClass
 
 		/// Unused
 		float EngineerDamage;
+
+		/*
+		 * Sounds played when a unit is promoted.
+		 */
+		VocType UpgradeVeteranSound;
+		VocType UpgradeEliteSound;
+
+		/*
+		 * EVA announcement when a unit is promoted.
+		 */
+		VoxType VoxUnitPromoted;
+
+		/*
+		 * The number of frames that a newly promoted unit will flash for.
+		 */
+		int VeteranFlashTimer;
+		int EliteFlashTimer;
+
+		/*
+		 * Distance in leptons to consider "close enough" for TEVENT_NEAR_WAYPOINT.
+		 */
+		int ComesNearWaypointDistance;
+
+		/*
+		 * Whether fully cloaked infantry and vehicles skip cell tag events when they enter a cell.
+		 */
+		bool IsCellTagsIgnoreStealth;
+
+		/*
+		 * For each land type, the fraction of full speed each speed type moves at on it, and
+		 * whether it can be built on.
+		 */
+		GroundType Ground[LAND_COUNT];
+
+		/*
+		 * For each crate powerup, its relative odds, the animation played when a crate gives
+		 * it, and a value whose meaning depends on the powerup.
+		 */
+		int CrateShares[CRATE_COUNT];
+		AnimType CrateAnims[CRATE_COUNT];
+		double CrateData[CRATE_COUNT];
+
+		/*
+		 * For each mission, how an object on it responds to threats and how often its mission
+		 * handler runs.
+		 */
+		MissionControlClass MissionControl[MISSION_COUNT];
 };

@@ -30,6 +30,8 @@
 #include "theater.hh"
 #include "vox.hh"
 
+#include <cstdint>
+#include <optional>
 #include <deque>
 
 /*
@@ -121,7 +123,7 @@ extern bool Debug_Check_Map;
 extern bool Debug_Playtest;
 extern bool Debug_Trap_Check_Heap;
 extern bool Debug_Print_Events;
-extern bool Debug_Console;
+extern bool Debug_MultipleInstances;
 
 extern ParticleSystemClass *GasSystem;
 
@@ -130,8 +132,6 @@ extern int NewINIFormat;
 /*
 **	Dynamic global variables (these change or are initialized at run time).
 */
-extern MissionControlClass			MissionControl[MISSION_COUNT];
-extern IndexClass<int, char *> 		TutorialText;
 extern int							MapTriggerID;
 extern int							LogicTriggerID;
 extern RandomStraw					CryptRandom;
@@ -141,14 +141,11 @@ extern bool							ScoresPresent;
 extern bool							DrawShapeShadows;
 extern int							TournamentTime;
 extern bool							AllowVoice;
-extern VoxType						SpeakQueue;
 extern bool							PlayerWins;
 extern bool							PlayerLoses;
 extern bool							PlayerRestarts;
 extern bool							PlayerAborts;
 extern int							Frame;
-extern VoxType						SpeechRecord[1];
-extern void *						SpeechBuffer[1];
 extern GameOptionsClass 			Options;
 extern ThemeClass 					Theme;
 extern SpecialClass 				Special;
@@ -202,8 +199,6 @@ extern DynamicVectorClass<TechnoTypeClass *>			TechnoTypes;
 extern DynamicVectorClass<ObjectClass *>				Objects;
 extern DynamicVectorClass<AbstractTypeClass *>			AbstractTypes;
 
-extern DynamicVectorClass<AnimClass *>					MoveFlashes;
-
 extern std::deque<EventClass>							OutList;
 extern std::deque<EventClass>							DoList;
 
@@ -224,6 +219,7 @@ extern int							TargetScan;
 extern int							SidebarRedraws;
 //extern DMonoType					MonoPage;
 extern bool							GameActive;
+extern bool							GameLoopActive;
 extern bool							SpecialFlag;
 extern int							ScenarioInit;
 extern HouseClass *					PlayerPtr;
@@ -246,25 +242,19 @@ extern int										NewMaxAheadFrame2;
 extern bool VisceroidsAsSnoBees;
 extern bool Just4Fun;
 
-extern int 							_dialog_count;
 extern int							Seed;
-extern int							CustomSeed;
+extern std::optional<unsigned>	CustomSeed;
 extern bool							IgnoreInput;
 extern bool							drag_select_aborted;
 
-extern GroundType  				Ground[LAND_COUNT];
-
-extern int LParam;
+extern intptr_t LParam;
 
 /*
 **	Constant externs (data is not modified during game play).
 */
 extern char const *							LandName[LAND_COUNT];
 extern char const *							SpeedName[SPEED_COUNT];
-extern double								CrateData[CRATE_COUNT];
 extern char const * const					CrateNames[CRATE_COUNT];
-extern int									CrateShares[CRATE_COUNT];
-extern AnimType								CrateAnims[CRATE_COUNT];
 extern char const * const					ArmorName[ARMOR_COUNT];
 extern char const * const					ActionName[ACTION_COUNT];
 extern Coord const 							StoppingCoordAbs[5];
@@ -308,7 +298,6 @@ extern const Coord COORD_NONE;
 /************************************************************
 **	Win32 specific externs
 */
-extern int ReadyToQuit;							//Are we about to exit cleanly
 void Memory_Error_Handler(void);				//Memory error handler function
 
 extern bool TacticalActive;

@@ -24,6 +24,7 @@
 template<class T> class DynamicVectorClass;
 class CellClass;
 class Cell;
+class HouseClass;
 class ShadowControlClass;
 class Surface;
 
@@ -103,7 +104,7 @@ class Tactical : public AbstractClass
 		Tactical(void);
 		virtual ~Tactical(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
+		virtual ClassID Class_ID(void) const override;
 
 		virtual RTTIType Fetch_RTTI(void) const override {return(RTTI_TACTICALMAP);}
 
@@ -149,6 +150,7 @@ class Tactical : public AbstractClass
 		Point2D Get_Tactical_Position(void);
 		Point2D Get_Relative_Tactical_Position(void);
 
+		void Tactical_Position_Limits(Point2D & minimum, Point2D & maximum);
 		bool Clamp_To_Tactical_Rect(Point2D & pixel);
 		Point2D Clamp_Pixel_To_Tactical(Point2D const & pixel);
 
@@ -192,6 +194,7 @@ class Tactical : public AbstractClass
 		void Render_Shroud(Rect const & xpanrect, Rect const & ypanrect, Rect const & cliprect, bool fullredraw);
 		void Render_Buildings(Rect const & xpanrect, Rect const & ypanrect, bool fullredraw);
 		void Render_Terrain(Rect const & xpanrect, Rect const & ypanrect, bool fullredraw);
+		void Render_Outside_Map(Surface & surface);
 		void Render(Surface & surface, bool fullredraw, int drawpass);
 		bool Blit_Tiles(void);
 
@@ -228,7 +231,7 @@ class Tactical : public AbstractClass
 		CellClass *Find_Bridge_Owner_Cell(Cell const & cell);
 		void Add_Shadow_Control(ShadowControlClass control);
 
-		int Cell_Shadow(Cell const & cell, bool fog);
+		int Cell_Shadow(Cell const & cell, bool fog, HouseClass const * house);
 		bool Is_Cell_Visible (Cell const & cell);
 		void Update_Visible_Cells(void);
 
@@ -272,10 +275,6 @@ class Tactical : public AbstractClass
 		 * the waypoint animation only advance once per frame however often it is called.
 		 */
 		int LastAIFrame;
-
-		/// Unused
-		bool field_58;
-		bool field_59;
 
 		/*
 		**	This is the pixel offset for the upper left corner of the tactical map.
@@ -362,9 +361,6 @@ class Tactical : public AbstractClass
 		**	If something in the tactical map is to be redrawn, this flag is set to true.
 		*/
 		bool IsToRedraw;
-
-		/// Unused
-		bool UnusedBool;
 
 		/*
 		 * This is the range of cells the tactical view covers, expressed in cell coordinates

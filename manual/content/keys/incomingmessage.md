@@ -9,13 +9,9 @@ when_omitted:
 
 ```ini title="rules.ini"
 [AudioVisual]
-IncomingMessage=CHAT1 ; a sound ID registered in SOUND.INI
+IncomingMessage=Message1 ; the stock sound, an ID registered in SOUND.INI
 ```
 
-The name suggests chat, but the sound sits inside the routine that adds any line to the message list drawn over the tactical view, so it plays at full volume for every one of them. That includes lines a single-player game raises on its own: the low power warning, the ion storm notices, text from a trigger action, the message a house gets when it is defeated, and the warning that another player changed the game options. A line that finds no free message buffer is dropped without the sound.
+The sound plays each time a line is added to the message list shown over the battlefield. Despite the name, that is not limited to chat. Lines the game adds itself also play it, such as the low power warning, ion storm notices, text from a trigger action and the notice that a player was defeated.
 
-Chat received from another player is added the same way, and only when it starts a new line: a fragment that continues the sender's previous line is appended in silence.
-
-:::caution[One message can play the sound more than once]
-The LAN and serial handlers each play it again immediately after the line is added, so a message arriving from another player over those links is heard twice. A Westwood Online page is doubled the same way while a match is running. A message the game raises for itself is heard once, and a line too long for the message area is split, playing the sound once per piece.
-:::
+Each chat line plays the sound once, including the lines you send. A line too wide for the message area is split into several lines, and each piece plays the sound.

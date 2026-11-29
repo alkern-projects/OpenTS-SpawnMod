@@ -16,16 +16,24 @@
 #include "video.h"
 
 #include "_surface.h"
+#include "_ui.h"
+#include "_xmouse.h"
 #include "bgfxbackend.h"
 #include "dbgprint.h"
 #include "dsurface.h"
 #include "globals.h"
 #include "goptions.h"
 #include "misc.h"
+#include "sdl/sdlwindow.h"
 #include "surface.h"
-#include "wincursor.h"
+#include "ui/uishell.h"
+#include "videodirty.h"
+#include "wwmouse.h"
 
+#include <cstdint>
 #include <cstdlib>
+#include <utility>
+#include <vector>
 
 
 /*
@@ -41,40 +49,48 @@ int VideoModeHeight = 0;
  */
 bool WindowedMode = false;
 
-static HWND _Window = NULL;
 static bool _Initialized = false;
 static VideoScaleInfo _ScaleInfo;
 
-// Set whenever the visible surface is written to, and cleared once that frame has been
-// presented. A frame that is skipped for pacing stays marked, so the next present shows
-// the newest content rather than a stale one.
-static bool _FrameIsDirty = false;
+static VideoDirtyStateClass _Dirty;
+
 static unsigned int _LastPresentTime = 0;
 static unsigned int _PresentInterval = 16;
 
-// Presents can nest, because a dialog repainting itself presents from inside the paint
-// that the engine's own present provoked.
+static unsigned int _PresentsThisSecond = 0;
+static unsigned int _PresentsLastSecond = 0;
+static unsigned int _PresentSecondStart = 0;
+
+// A window that repaints itself can start a present inside the engine's own; the inner one is
+// skipped. A resize that arrives during a present waits for it to finish.
 static bool _Presenting = false;
+static bool _ResizePending = false;
+static int _PendingWidth = 0;
+static int _PendingHeight = 0;
+
+static std::uint64_t _PresentCount = 0;
+static std::uint64_t _FrameUploadCount = 0;
+
+
+static void Refresh_Mouse_Pointer(void)
+{
+	Refresh_Window_Arrow();
+	if (MouseCursor != NULL) {
+		((WWMouseClass *)MouseCursor)->Refresh_Pointer_Scale();
+	}
+}
 
 
 /// <summary>
 /// Works out the shortest sensible gap between presents from the display's refresh rate.
 /// </summary>
-static void Update_Present_Interval(void)
+static void Update_Present_Interval(int refreshrate)
 {
-	int refresh = 0;
-	HDC dc = GetDC(_Window);
-
-	if (dc != NULL) {
-		refresh = GetDeviceCaps(dc, VREFRESH);
-		ReleaseDC(_Window, dc);
+	if (refreshrate <= 1) {
+		refreshrate = 60;
 	}
 
-	if (refresh <= 1) {
-		refresh = 60;
-	}
-
-	_PresentInterval = (unsigned int)(1000 / refresh);
+	_PresentInterval = (unsigned int)(1000 / refreshrate);
 	if (_PresentInterval < 3) {
 		_PresentInterval = 3;
 	}
@@ -91,33 +107,21 @@ static void Update_Present_Interval(void)
 /// </summary>
 static void Update_Scale_Info(void)
 {
-	RECT client;
-
 	_ScaleInfo.GameWidth = VideoModeWidth;
 	_ScaleInfo.GameHeight = VideoModeHeight;
 
-	if (_Window == NULL || !GetClientRect(_Window, &client)) {
-		client.left = 0;
-		client.top = 0;
-		client.right = VideoModeWidth;
-		client.bottom = VideoModeHeight;
-	}
-
-	_ScaleInfo.WindowWidth = client.right - client.left;
-	_ScaleInfo.WindowHeight = client.bottom - client.top;
-
-	if (_ScaleInfo.GameWidth <= 0 || _ScaleInfo.GameHeight <= 0 || _ScaleInfo.WindowWidth <= 0 || _ScaleInfo.WindowHeight <= 0) {
+	if (_ScaleInfo.GameWidth <= 0 || _ScaleInfo.GameHeight <= 0 || _ScaleInfo.DrawableWidth <= 0 || _ScaleInfo.DrawableHeight <= 0) {
 		_ScaleInfo.DestX = 0;
 		_ScaleInfo.DestY = 0;
-		_ScaleInfo.DestWidth = _ScaleInfo.WindowWidth;
-		_ScaleInfo.DestHeight = _ScaleInfo.WindowHeight;
+		_ScaleInfo.DestWidth = _ScaleInfo.DrawableWidth;
+		_ScaleInfo.DestHeight = _ScaleInfo.DrawableHeight;
 		_ScaleInfo.ScaleX = 1.0f;
 		_ScaleInfo.ScaleY = 1.0f;
 		return;
 	}
 
-	double scalex = (double)_ScaleInfo.WindowWidth / (double)_ScaleInfo.GameWidth;
-	double scaley = (double)_ScaleInfo.WindowHeight / (double)_ScaleInfo.GameHeight;
+	double scalex = (double)_ScaleInfo.DrawableWidth / (double)_ScaleInfo.GameWidth;
+	double scaley = (double)_ScaleInfo.DrawableHeight / (double)_ScaleInfo.GameHeight;
 	double scale = (scalex < scaley) ? scalex : scaley;
 
 	if (Options.IntegerScaling && scale >= 1.0) {
@@ -126,8 +130,8 @@ static void Update_Scale_Info(void)
 
 	_ScaleInfo.DestWidth = (int)((double)_ScaleInfo.GameWidth * scale);
 	_ScaleInfo.DestHeight = (int)((double)_ScaleInfo.GameHeight * scale);
-	_ScaleInfo.DestX = (_ScaleInfo.WindowWidth - _ScaleInfo.DestWidth) / 2;
-	_ScaleInfo.DestY = (_ScaleInfo.WindowHeight - _ScaleInfo.DestHeight) / 2;
+	_ScaleInfo.DestX = (_ScaleInfo.DrawableWidth - _ScaleInfo.DestWidth) / 2;
+	_ScaleInfo.DestY = (_ScaleInfo.DrawableHeight - _ScaleInfo.DestHeight) / 2;
 	_ScaleInfo.ScaleX = (float)((double)_ScaleInfo.DestWidth / (double)_ScaleInfo.GameWidth);
 	_ScaleInfo.ScaleY = (float)((double)_ScaleInfo.DestHeight / (double)_ScaleInfo.GameHeight);
 }
@@ -154,24 +158,26 @@ static BackendScaleMode Backend_Scale_Mode(void)
 /// <summary>
 /// Starts the presenter on the game's window.
 /// </summary>
-/// <param name="window">The main window. Its client area receives the frame.</param>
+/// <param name="window">The native window whose drawable area receives the frame.</param>
+/// <param name="drawablewidth">The drawable area's width in physical pixels.</param>
+/// <param name="drawableheight">The drawable area's height in physical pixels.</param>
+/// <param name="refreshrate">The display refresh rate in hertz, or zero when unknown.</param>
 /// <returns>bool; Did the presenter start? A false return is fatal to the game.</returns>
-bool Video_Init(HWND window)
+bool Video_Init(NativeWindow const & window, int drawablewidth, int drawableheight, int refreshrate)
 {
-	RECT client;
-
 	if (_Initialized) {
 		return(true);
 	}
 
-	if (window == NULL || !GetClientRect(window, &client)) {
+	if (window.Handle == nullptr || drawablewidth <= 0 || drawableheight <= 0) {
 		return(false);
 	}
 
-	_Window = window;
+	_ScaleInfo.DrawableWidth = drawablewidth;
+	_ScaleInfo.DrawableHeight = drawableheight;
 
 	BackendRenderer renderer = (BackendRenderer)Options.Renderer;
-	if (!Backend_Init(window, client.right - client.left, client.bottom - client.top, renderer, Options.VSync)) {
+	if (!Backend_Init(window, drawablewidth, drawableheight, renderer, Options.VSync)) {
 		return(false);
 	}
 
@@ -186,7 +192,8 @@ bool Video_Init(HWND window)
 	}
 
 	Update_Scale_Info();
-	Update_Present_Interval();
+	Refresh_Mouse_Pointer();
+	Update_Present_Interval(refreshrate);
 	return(true);
 }
 
@@ -200,11 +207,15 @@ void Video_Shutdown(void)
 		return;
 	}
 
-	Win_Cursor_Shutdown();
 	Backend_Shutdown();
 	_Initialized = false;
-	_Window = NULL;
-	_FrameIsDirty = false;
+	_Dirty.Reset();
+	_ResizePending = false;
+	_PresentsThisSecond = 0;
+	_PresentsLastSecond = 0;
+	_PresentSecondStart = 0;
+	_PresentCount = 0;
+	_FrameUploadCount = 0;
 }
 
 
@@ -230,42 +241,51 @@ bool Video_Set_Mode(int width, int height)
 	VideoModeHeight = height;
 
 	Update_Scale_Info();
-	Update_Present_Interval();
-	Win_Cursor_Refresh();
-	_FrameIsDirty = true;
+	Refresh_Mouse_Pointer();
+	UIShell.On_Video_Change();
+	_Dirty.Invalidate_Frame();
 	return(true);
 }
 
 
 /// <summary>
-/// Tells the presenter the window's client area changed size.
+/// Tells the presenter the drawable area changed size.
 /// </summary>
-void Video_On_Resize(int width, int height)
+void Video_On_Resize(int drawablewidth, int drawableheight)
 {
-	if (!_Initialized || width <= 0 || height <= 0) {
+	if (!_Initialized || drawablewidth <= 0 || drawableheight <= 0) {
 		return;
 	}
 
-	Backend_On_Resize(width, height);
+	if (_Presenting) {
+		_ResizePending = true;
+		_PendingWidth = drawablewidth;
+		_PendingHeight = drawableheight;
+		DebugString("Video: resize to %dx%d deferred past the present under way\n", drawablewidth, drawableheight);
+		return;
+	}
+
+	_ScaleInfo.DrawableWidth = drawablewidth;
+	_ScaleInfo.DrawableHeight = drawableheight;
+	Backend_On_Resize(drawablewidth, drawableheight);
 	Update_Scale_Info();
-	Update_Present_Interval();
-	Win_Cursor_Refresh();
-	Video_Mark_Dirty();
+	Refresh_Mouse_Pointer();
+	UIShell.On_Video_Change();
+	Video_Mark_Overlay_Dirty();
 }
 
 
 /// <summary>
-/// Tells the presenter the desktop's display settings changed.
-/// The window may now be on a monitor that refreshes at a different rate.
+/// Sets the refresh rate used to pace presentation.
 /// </summary>
-void Video_On_Display_Change(void)
+void Video_Set_Refresh_Rate(int refreshrate)
 {
 	if (!_Initialized) {
 		return;
 	}
 
-	Update_Present_Interval();
-	Video_Mark_Dirty();
+	Update_Present_Interval(refreshrate);
+	Video_Mark_Overlay_Dirty();
 }
 
 
@@ -274,44 +294,87 @@ void Video_On_Display_Change(void)
 /// </summary>
 void Video_Mark_Dirty(void)
 {
-	_FrameIsDirty = true;
+	_Dirty.Mark_Game();
 }
 
 
 /// <summary>
-/// Puts the visible surface on the screen whatever its state.
+/// Records that the UI overlay has changed since the last present.
 /// </summary>
-void Video_Present(void)
+void Video_Mark_Overlay_Dirty(void)
+{
+	_Dirty.Mark_Overlay();
+}
+
+
+static void Present(void)
 {
 	if (!_Initialized || _Presenting || VisibleSurface == NULL) {
 		return;
 	}
-
-	DSurface * surface = (DSurface *)VisibleSurface;
-	void * pixels = surface->Get_Buffer();
-
-	if (pixels == NULL) {
+	if (Main_Window_Minimized()) {
 		return;
 	}
 
+	VideoDirtySnapshotType snapshot = _Dirty.Consume();
+
+	DSurface * surface = (DSurface *)VisibleSurface;
+	void * pixels = snapshot.Upload ? surface->Get_Buffer() : NULL;
+	if (snapshot.Upload && pixels == NULL) {
+		_Dirty.Restore(snapshot);
+		return;
+	}
+
+	_LastPresentTime = timeGetTime();
+
 	_Presenting = true;
-	Backend_Present(pixels, surface->Stride(), _ScaleInfo.DestX, _ScaleInfo.DestY, _ScaleInfo.DestWidth, _ScaleInfo.DestHeight, Backend_Scale_Mode());
+	bool presented = Backend_Present(pixels, surface->Stride(), _ScaleInfo.DestX, _ScaleInfo.DestY, _ScaleInfo.DestWidth, _ScaleInfo.DestHeight, Backend_Scale_Mode());
+	if (presented) {
+		if (snapshot.Upload) {
+			_Dirty.Upload_Completed();
+			_FrameUploadCount++;
+		}
+		UIShell.Render_Overlay();
+	}
+	Backend_End_Frame();
 	_Presenting = false;
 
-	_FrameIsDirty = false;
-	_LastPresentTime = timeGetTime();
+	if (presented) {
+		if (_LastPresentTime - _PresentSecondStart >= 1000) {
+			_PresentsLastSecond = _PresentsThisSecond;
+			_PresentsThisSecond = 0;
+			_PresentSecondStart = _LastPresentTime;
+		}
+		_PresentsThisSecond++;
+		_PresentCount++;
+	} else {
+		_Dirty.Restore(snapshot);
+		DebugString("Video: present refused, marks kept\n");
+	}
+
+	if (_ResizePending) {
+		_ResizePending = false;
+		Video_On_Resize(_PendingWidth, _PendingHeight);
+	}
+}
+
+
+void Video_Present(void)
+{
+	_Dirty.Mark_Game();
+	Present();
 }
 
 
 /// <summary>
-/// Puts the visible surface on the screen if it has changed and the display is ready for
-/// another frame.
-/// A skipped present leaves the frame marked, so the next one shows the newest content.
+/// Puts the visible surface on the screen if it or the UI overlay has changed and a display
+/// refresh has passed since the last present.
+/// A skipped present keeps the changes marked, so the next present shows the newest content.
 /// This never waits: the game loop is not paced by presentation.
 /// </summary>
 void Video_Present_If_Dirty(void)
 {
-	if (!_FrameIsDirty) {
+	if (!_Dirty.Is_Dirty()) {
 		return;
 	}
 
@@ -320,7 +383,17 @@ void Video_Present_If_Dirty(void)
 		return;
 	}
 
-	Video_Present();
+	Present();
+}
+
+
+void Video_Present_Now(void)
+{
+	if (!_Dirty.Is_Dirty()) {
+		return;
+	}
+
+	Present();
 }
 
 
@@ -333,25 +406,32 @@ VideoScaleInfo const & Video_Get_Scale_Info(void)
 }
 
 
-/// <summary>
-/// Compares two display modes by width and then height.
-/// </summary>
-static int __cdecl Compare_Modes(void const * left, void const * right)
+unsigned int Video_Presents_Per_Second(void)
 {
-	int const * lhs = (int const *)left;
-	int const * rhs = (int const *)right;
+	return(_PresentsLastSecond);
+}
 
-	if (lhs[0] != rhs[0]) {
-		return(lhs[0] - rhs[0]);
-	}
-	return(lhs[1] - rhs[1]);
+
+unsigned int Video_Present_Interval(void)
+{
+	return(_PresentInterval);
+}
+
+
+std::uint64_t Video_Present_Count(void)
+{
+	return(_PresentCount);
+}
+
+
+std::uint64_t Video_Frame_Upload_Count(void)
+{
+	return(_FrameUploadCount);
 }
 
 
 /// <summary>
-/// Collects the display resolutions that fall within the given bounds.
-/// Only the sizes matter; the desktop decides the color depth, and duplicates that differ
-/// only by refresh rate are reported once.
+/// Collects the primary display's mode sizes within the given bounds, smallest first.
 /// </summary>
 /// <param name="minwidth">The narrowest mode to report.</param>
 /// <param name="minheight">The shortest mode to report.</param>
@@ -361,67 +441,21 @@ static int __cdecl Compare_Modes(void const * left, void const * right)
 /// when nothing matched.</returns>
 int * EnumDisplayModes(int minwidth, int minheight, int maxwidth, int maxheight)
 {
-	DEVMODE devmode;
-	int count = 0;
-	int capacity = 0;
-	int * modes = NULL;
+	std::vector<std::pair<int, int>> sizes = Main_Window_Fullscreen_Sizes();
+	std::erase_if(sizes, [&](std::pair<int, int> const & size) {
+		return(size.first < minwidth || size.first > maxwidth || size.second < minheight || size.second > maxheight);
+	});
 
-	for (int pass = 0; pass < 2; pass++) {
-
-		count = 0;
-
-		for (int index = 0; ; index++) {
-			memset(&devmode, 0, sizeof(devmode));
-			devmode.dmSize = sizeof(devmode);
-
-			if (!EnumDisplaySettings(NULL, index, &devmode)) {
-				break;
-			}
-
-			int width = (int)devmode.dmPelsWidth;
-			int height = (int)devmode.dmPelsHeight;
-
-			if (width < minwidth || width > maxwidth || height < minheight || height > maxheight) {
-				continue;
-			}
-
-			if (modes != NULL) {
-				// The list is being filled from a second enumeration; should it have
-				// grown since the one that sized the array, the extra modes are dropped.
-				if (count >= capacity) {
-					break;
-				}
-				modes[count * 2] = width;
-				modes[count * 2 + 1] = height;
-			}
-			count++;
-		}
-
-		if (modes != NULL) {
-			break;
-		}
-
-		if (count == 0) {
-			return(NULL);
-		}
-
-		capacity = count;
-		modes = new int[(count + 1) * 2];
+	if (sizes.empty()) {
+		return(NULL);
 	}
 
-	qsort(modes, count, sizeof(int) * 2, Compare_Modes);
-
-	// The same size is listed once per refresh rate and color depth it supports.
-	int unique = 0;
-	for (int index = 0; index < count; index++) {
-		if (unique == 0 || modes[unique * 2 - 2] != modes[index * 2] || modes[unique * 2 - 1] != modes[index * 2 + 1]) {
-			modes[unique * 2] = modes[index * 2];
-			modes[unique * 2 + 1] = modes[index * 2 + 1];
-			unique++;
-		}
+	int * modes = new int[(sizes.size() + 1) * 2];
+	for (size_t index = 0; index < sizes.size(); index++) {
+		modes[index * 2] = sizes[index].first;
+		modes[index * 2 + 1] = sizes[index].second;
 	}
-
-	modes[unique * 2] = 0;
-	modes[unique * 2 + 1] = 0;
+	modes[sizes.size() * 2] = 0;
+	modes[sizes.size() * 2 + 1] = 0;
 	return(modes);
 }

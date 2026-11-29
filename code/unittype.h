@@ -122,6 +122,13 @@ class UnitTypeClass : public TechnoTypeClass
 		bool IsTooBigToFitUnderBridge;
 
 		/*
+		 * If a carryall may pick this vehicle up, then this flag will be true. It governs the
+		 * lift alone, so a vehicle refused here is left to drive itself and is otherwise
+		 * unrestricted.
+		 */
+		bool IsTotable;
+
+		/*
 		 * If this type is the small visceroid, then this flag will be true. A small
 		 * visceroid crawls where it pleases, walks through others of its own kind, and
 		 * merges with the first one it reaches to become the large visceroid.
@@ -181,7 +188,7 @@ class UnitTypeClass : public TechnoTypeClass
 		/*
 		 * If this vehicle is the core defender, then this flag will be true. It is treated
 		 * as a building where its selection box and health bar are concerned, it stands
-		 * taller than an ordinary vehicle, and an EM pulse cannot paralyze it.
+		 * taller than an ordinary vehicle, and it is the default answer to IsImmuneToEMP.
 		 */
 		bool IsCoreDefender;
 
@@ -262,10 +269,22 @@ class UnitTypeClass : public TechnoTypeClass
 
 		/*
 		 * This specifies how many facings the shape artwork of this vehicle provides.
-		 * Artwork with eight facings is indexed by the vehicle's own heading; anything
-		 * else is drawn from a single facing regardless of which way the vehicle points.
+		 * Artwork cut into 8, 16, 32 or 64 facings is indexed by the vehicle's own heading;
+		 * anything else is drawn from a single facing regardless of which way it points.
 		 */
 		int Facings;
+
+		/*
+		 * This specifies how many facings the turret artwork of this vehicle provides, which
+		 * need not match the hull. Every stock turret is cut into 32.
+		 */
+		int TurretFacings;
+
+		/*
+		 * This is the frame the turret artwork begins at, or -1 to take the frame the
+		 * layout puts it at, eight walk blocks in however many facings the hull has.
+		 */
+		int StartTurretFrame;
 
 		/*
 		 * This is the number of frames in the walking animation of a shape based vehicle,
@@ -294,7 +313,7 @@ class UnitTypeClass : public TechnoTypeClass
 		UnitTypeClass(char const * ininame = NULL);
 		virtual ~UnitTypeClass() override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
+		virtual ClassID Class_ID(void) const override;
 
 		virtual void Serialize(SaveStreamClass & stream) override;
 		virtual void Post_Load(void) override;
@@ -315,6 +334,7 @@ class UnitTypeClass : public TechnoTypeClass
 		virtual bool Create_And_Place(Cell const & cell, HouseClass * house = NULL) const override;
 		virtual ObjectClass * Create_One_Of(HouseClass * house) const override;
 		virtual int Repair_Step(void) const override;
+		virtual bool Is_Immune_To_EMP(void) const override;
 
 		TPoint2D<int> Turret_Adjust(Dir256 dir, TPoint2D<int> const & xy) const;
 

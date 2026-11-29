@@ -26,6 +26,7 @@
 #include "goptions.h"
 #include "gscreen.h"
 #include "movies.h"
+#include "movieskip.h"
 #include "session.h"
 #include "vector.h"
 #include "vqa.h"
@@ -76,20 +77,21 @@ unsigned			PaletteCounter;
  *=============================================================================================*/
 void Play_Movie(char const * name, ThemeType theme, bool clrscrn_after, bool stretch, bool clrscrn_before)
 {
-	if (!CCFileClass(name).Is_Available()) {
+	// Outside a campaign, movies play only when the launch file asked for them.
+	if (Session.Type != GAME_NORMAL && !Session.Options.PlayMovies) {
 		return;
 	}
 
-	/*
-	**	Don't play movies in multiplayer mode
-	*/
-	if (Session.Type != GAME_NORMAL) {
+	// Opened ahead of the file test so the other machines count this movie even if it is missing here.
+	MovieSkip::Playback playback(name);
+
+	if (!CCFileClass(name).Is_Available()) {
 		return;
 	}
 
 	Keyboard->Clear();
 
-	VQHandle * vqa = Movie_Create(name, HiddenSurface, Rect(0,0,0,0), Rect(0,0,0,0), int(Options.SoundVolume * 255.0), 1);
+	VQHandle * vqa = Movie_Create(name, HiddenSurface, Rect(0,0,0,0), Rect(0,0,0,0), 255, 1);
 
 	if (vqa != NULL) {
 
@@ -101,15 +103,16 @@ void Play_Movie(char const * name, ThemeType theme, bool clrscrn_after, bool str
 
 		bool dostretch = (stretch == true && Options.StretchMovies == true);
 
-		if (DSurface::AllowStretchBlits == true && dostretch == true) {
-			if (vqa->InitialRect.Width < VisibleRect.Width && vqa->InitialRect.Height < VisibleRect.Height) {
-				float ratio = ((float)VisibleRect.Width / (float)vqa->InitialRect.Width);
-				vqa->StretchRect.Width = VisibleRect.Width;
-				vqa->StretchRect.Height = (int)(vqa->InitialRect.Height * ratio);
-				vqa->StretchRect.X = 0;
-				vqa->StretchRect.Y = (VisibleRect.Height - vqa->StretchRect.Height) / 2;
-				DebugString("Stretching movie %dx%d -> %dx%d\n", vqa->InitialRect.Width, vqa->InitialRect.Height, vqa->StretchRect.Width, vqa->StretchRect.Height);
-			}
+		if (DSurface::AllowStretchBlits == true && dostretch == true && vqa->InitialRect.Is_Valid()) {
+			double scalex = (double)VisibleRect.Width / (double)vqa->InitialRect.Width;
+			double scaley = (double)VisibleRect.Height / (double)vqa->InitialRect.Height;
+			double scale = (scalex < scaley) ? scalex : scaley;
+
+			vqa->StretchRect.Width = (int)(vqa->InitialRect.Width * scale);
+			vqa->StretchRect.Height = (int)(vqa->InitialRect.Height * scale);
+			vqa->StretchRect.X = (VisibleRect.Width - vqa->StretchRect.Width) / 2;
+			vqa->StretchRect.Y = (VisibleRect.Height - vqa->StretchRect.Height) / 2;
+			DebugString("Stretching movie %dx%d -> %dx%d\n", vqa->InitialRect.Width, vqa->InitialRect.Height, vqa->StretchRect.Width, vqa->StretchRect.Height);
 		}
 
 		/*
@@ -118,9 +121,15 @@ void Play_Movie(char const * name, ThemeType theme, bool clrscrn_after, bool str
 		**	When the palette has finished fading, wait until the score has finished fading
 		**	before launching the movie.
 		*/
-		if (clrscrn_before) {
+		// The screen around a movie that does not cover the display has to be cleared too.
+		if (clrscrn_before || vqa->StretchRect != VisibleRect) {
 			HiddenSurface->Fill(0);
 			Update_Visible_Surface(HiddenSurface);
+		}
+
+		// The other machines wait for this one, so the movie runs on without the window's focus.
+		if (Session.Is_Network_Game()) {
+			vqa->VQA->Set_Pause_On_Focus_Loss(false);
 		}
 
 		Movie_Play(vqa, true, theme, false);
@@ -157,7 +166,7 @@ void _Play_Movie(char const * name, ThemeType theme)
 		HiddenSurface->Fill(0);
 		Update_Visible_Surface(HiddenSurface);
 		Keyboard->Clear();
-		VQHandle * vqa = Movie_Create(name, HiddenSurface, Rect(0,0,0,0), Rect(0,0,0,0), -1, true);
+		VQHandle * vqa = Movie_Create(name, HiddenSurface, Rect(0,0,0,0), Rect(0,0,0,0), 255, true);
 		if (vqa != NULL) {
 			Movie_Play(vqa, true, theme, true);
 			Movie_Destroy(vqa);
@@ -187,14 +196,15 @@ void Play_Movie(VQType vq, ThemeType theme, bool clrscrn, bool stretch)
 /// <summary>
 /// Plays a movie on the sidebar.
 /// This routine queues the movie up to play within the sidebar surface while the game
-/// carries on around it. A missing movie, or a multiplayer game, is quietly ignored.
+/// carries on around it. A missing movie is quietly ignored, and so is a game outside a
+/// campaign unless the launch file asked for movies.
 /// </summary>
 /// <param name="name">The name of the movie file, including the ".VQA" extension.</param>
 void Play_Ingame_Movie(const char * name)
 {
 	bool notavailable = CCFileClass(name).Is_Available() == false;
-	if (!notavailable && Session.Type == GAME_NORMAL) {
-		VQHandle * vqa = Movie_Create(name, SidebarSurface, Rect(0,0,0,0), SidebarSurface->Get_Rect(), int(Options.SoundVolume * 255.0), false);
+	if (!notavailable && (Session.Type == GAME_NORMAL || Session.Options.PlayMovies)) {
+		VQHandle * vqa = Movie_Create(name, SidebarSurface, Rect(0,0,0,0), SidebarSurface->Get_Rect(), 255, false);
 		if (vqa != NULL) {
 			Movie_Queue_Ingame(vqa);
 		}

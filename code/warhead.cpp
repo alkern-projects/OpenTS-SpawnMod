@@ -35,7 +35,6 @@
  *   WarheadTypeClass::operator new -- Allocate a warhead object from the special heap.        *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "warhead.h"
@@ -48,7 +47,6 @@
 #include "partsys.h"
 #include "psystype.h"
 #include "savestream.h"
-#include "session.h"
 #include "stimer.h"
 #include "sun.h"
 #include "swizzle.h"
@@ -193,7 +191,7 @@ bool WarheadTypeClass::Read_INI(CCINIClass const & ini)
 		char buffer[128];
 		if (ini.Get_String(Name(), "Verses", "100%%,100%%,100%%,100%%,100%%", buffer, sizeof(buffer))) {
 			char * aval = strtok(buffer, ",");
-			for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT; armor++) {
+			for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT && aval != NULL; armor++) {
 				double percent = _Parse_Percentage(aval);
 				Modifier[armor] = percent;
 				aval = strtok(NULL, ",");
@@ -201,15 +199,6 @@ bool WarheadTypeClass::Read_INI(CCINIClass const & ini)
 		}
 
 		IsOrganic = (Modifier[ARMOR_STEEL] == 0);
-
-		if (Session.Type != GAME_NORMAL && strcmp(Name(), "ARTYHE") == 0) {
-			ProneDamage = .3;
-			Modifier[ARMOR_NONE] = .4;
-			Modifier[ARMOR_WOOD] = .85;
-			Modifier[ARMOR_ALUMINUM] = .68;
-			Modifier[ARMOR_STEEL] = .35;
-			Modifier[ARMOR_CONCRETE] = .35;
-		}
 
 		return(true);
 	}
@@ -225,8 +214,25 @@ bool WarheadTypeClass::Read_INI(CCINIClass const & ini)
 void WarheadTypeClass::Compute_CRC(CRCEngine &crc) const
 {
 	BASECLASS::Compute_CRC(crc);
+	crc(Deform);
+	for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT; armor++) {
+		crc(Modifier[armor]);
+	}
+	crc(ProneDamage);
+	crc(DeformThreshhold);
+	crc(ExplosionSet.Count());
+	for (int i = 0; i < ExplosionSet.Count(); i++) {
+		if (ExplosionSet[i] != NULL) crc(ExplosionSet[i]->Fetch_ID());
+	}
+	crc(InfantryDeath);
 	crc(SpreadFactor);
+	crc(WebDuration);
+	crc(WebDurationVariation);
+	crc(WebRadius);
+	crc((int)LimpetFactor);
+	if (Particle != NULL) crc(Particle->Fetch_ID());
 	crc(IsWallDestroyer);
+	crc(IsWebby);
 	crc(IsWoodDestroyer);
 	crc(IsTiberiumDestroyer);
 	crc(IsOrganic);
@@ -235,31 +241,14 @@ void WarheadTypeClass::Compute_CRC(CRCEngine &crc) const
 	crc(IsConventional);
 	crc(IsRocker);
 	crc(IsBright);
-	crc(Deform);
-	crc(DeformThreshhold);
-	crc(ProneDamage);
+	crc(IsEMEffect);
 	crc(IsVeinhole);
-	for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT; armor++) {
-		crc(Modifier[armor]);
-	}
-
-	crc(ExplosionSet.Count());
-	crc(InfantryDeath);
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is part of the persistence interface. The save code stores the identifier
-/// so that the object can be recognized when the game is loaded back in.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE WarheadTypeClass::GetClassID(CLSID * retval)
+ClassID WarheadTypeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_WarheadTypeClass;
-	return(S_OK);
+	return(ClassID_WarheadTypeClass);
 }
 
 

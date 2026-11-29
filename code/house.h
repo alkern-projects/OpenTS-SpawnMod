@@ -39,6 +39,7 @@
 #include "credits.h"
 #include "dropship.h"
 #include "ftimer.h"
+#include "houseset.h"
 #include "object.h"
 #include "region.h"
 #include "rgb.h"
@@ -69,6 +70,7 @@ class TriggerClass;
 class FootClass;
 class FactoryClass;
 class HouseTypeClass;
+class SideClass;
 class ObjectClass;
 class TechnoClass;
 class TagClass;
@@ -82,8 +84,6 @@ class CCINIClass;
 class ObjectTypeClass;
 class SaveStreamClass;
 template<class T> class DynamicVectorClass;
-
-#define HOUSE_NAME_MAX	20
 
 
 /****************************************************************************
@@ -114,7 +114,7 @@ class HouseStaticClass {
 		**	start. Various forces during play may adjust the ally state
 		**	of this house.
 		*/
-		int Allies;
+		HouseSet Allies;
 
 		/*
 		**	This records the initial credits assigned to this house when the scenario
@@ -128,7 +128,7 @@ class HouseStaticClass {
 		*/
 		SourceType Edge;
 
-		/// Carries the scenario supplied house control to or from a save game.
+		// Carries the scenario supplied house control to or from a save game.
 		template<typename S>
 		void Serialize(S & stream)
 		{
@@ -263,6 +263,12 @@ class HouseClass : public AbstractClass
 		**	keeps track of whether this house has been defeated or not.
 		*/
 		bool IsDefeated;
+
+		/*
+		 * If this house watches the match rather than plays it, then this flag will be true.
+		 * It starts defeated, owns nothing, and is left out of every count, list and score.
+		 */
+		bool IsObserver;
 
 		/*
 		**	These flags are used in conjunction with the BorrowedTime timer. When
@@ -478,9 +484,6 @@ class HouseClass : public AbstractClass
 		int Capacity;
 		StorageClass Weed;
 
-		/// Unused
-		int field_1BC;
-
 		/*
 		**	Stuff to keep track of the total number of units built by this house.
 		*/
@@ -549,9 +552,9 @@ class HouseClass : public AbstractClass
 		**	For multiplayer games, each house needs to keep track of how many
 		**	objects of each other house they've killed.
 		*/
-		int UnitsKilled[20];
+		int UnitsKilled[HOUSE_MAX];
 		int UnitsLost;
-		int BuildingsKilled[20];
+		int BuildingsKilled[HOUSE_MAX];
 		int BuildingsLost;
 
 		/*
@@ -565,13 +568,14 @@ class HouseClass : public AbstractClass
 		**	the base.
 		*/
 		Coord Center;			// Center of the base.
+		int SpawnWaypoint;		// starting waypoint this house was placed at; -1 = never placed
 		int Radius;				// Average building distance from center (leptons).
 		struct {
 			int AirDefense;
 			int ArmorDefense;
 			int InfantryDefense;
 
-			/// Carries one zone's defense ratings to or from a save game.
+			// Carries one zone's defense ratings to or from a save game.
 			template<typename S>
 			void Serialize(S & stream)
 			{
@@ -579,7 +583,7 @@ class HouseClass : public AbstractClass
 				stream.Serialize(ArmorDefense);
 				stream.Serialize(InfantryDefense);
 			}
-		} ZoneInfo[ZONE_COUNT];
+		} ZoneInfo[ZONE_COUNT] = {};
 
 		/*
 		**	This records information about the last time a building of this
@@ -601,7 +605,7 @@ class HouseClass : public AbstractClass
 		**	This is used for the other side to be able to update their radar
 		**	map based on the cells that this house's units reveal.
 		*/
-		int RadarSpied;
+		HouseSet RadarSpied;
 
 		/*
 		**	Running score, based on units destroyed and units lost.
@@ -648,21 +652,7 @@ class HouseClass : public AbstractClass
 		**	When this timer expires, send most of this house's units in an
 		**	attack.
 		*/
-		struct AttackStruct {
-			CDTimerClass<FrameTimerClass> Timer;
-
-			/// Unused
-			unsigned InitialAttack;
-			AttackStruct(void) { InitialAttack = 0; }
-
-			/// Carries the all out attack schedule to or from a save game.
-			template<typename S>
-			void Serialize(S & stream)
-			{
-				stream.Serialize(Timer);
-				stream.Serialize(InitialAttack);
-			}
-		} Attack;
+		CDTimerClass<FrameTimerClass> Attack;
 
 	public:
 		/*
@@ -729,13 +719,11 @@ class HouseClass : public AbstractClass
 		HouseClass(HouseTypeClass const * type = NULL);
 		virtual ~HouseClass(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
-		virtual HRESULT STDMETHODCALLTYPE Load(IStream * stream) override;
+		virtual ClassID Class_ID(void) const override;
+		virtual bool Load(SaveStreamClass & stream) override;
 
 		virtual void Serialize(SaveStreamClass & stream) override;
 
-		virtual ULONG STDMETHODCALLTYPE AddRef(void) override;
-		virtual ULONG STDMETHODCALLTYPE Release(void) override;
 
 		int Available_Money(void);
 		int Available_Storage(void);
@@ -753,7 +741,17 @@ class HouseClass : public AbstractClass
 		*/
 		Cell Random_Cell_In_Zone(ZoneType zone) const;
 		static void Computer_Paranoid(void);
-		bool Is_Allowed_To_Ally(HouseClass * house) const;
+		bool Is_Allowed_To_Ally(HouseClass const * house) const;
+		bool Can_Change_Alliance(HouseClass const * house) const;
+		bool Can_Order_Production(TechnoTypeClass const * type) const;
+		bool Can_Sell_Wall(Cell const & cell) const;
+		bool Can_See_Target(ObjectClass const * object) const;
+		bool Can_Grant_Control(HouseClass const * house) const;
+		bool Grants_Control_To(HouseClass const * house) const;
+		bool Is_Player_Commanded(void) const;
+		bool Toggle_Control_Grant(HouseClass const * house);
+		void End_Control_Grants(HouseClass * house);
+		int Total_Kills(void) const;
 		void Super_Weapon_Handler(void);
 		int * Factory_Counter(RTTIType rtti);
 		int Factory_Count(RTTIType rtti) const;
@@ -792,10 +790,15 @@ class HouseClass : public AbstractClass
 		void Make_Enemy(HouseClass * house);
 		void Make_Enemy(HousesType house);
 		void Make_Enemy(ObjectClass * object);
+		void Become_ObiWan(void);
 		bool Is_Ally(HousesType house) const;
 		bool Is_Ally(HouseClass const * house) const;
 		bool Is_Ally(ObjectClass const * object) const;
 		bool Is_Ally(AbstractClass const * target) const;
+		bool Shares_View_With(HouseClass const * house) const;
+		bool Sees_Whole_Map(void) const;
+		HouseClass * Player_View(void) const;
+		bool Is_Player_View(void) const;
 #ifdef _DEBUG
 		void Debug_Dump(MonoClass *mono) const;
 		void Print_Zone_Stats(int x, int y, ZoneType zone, MonoClass * mono) const;
@@ -806,7 +809,14 @@ class HouseClass : public AbstractClass
 		void Mark_Scouted(HouseClass const * house);
 
 		void Begin_Construction(void);
-		BuildingTypeClass const * Get_First_Ownable(DynamicVectorClass<BuildingTypeClass const *> const & owned) const;
+		void Begin_Construction(Cell const & center);
+		int Acted_Mask(void) const;
+		SideClass const * Acted_Side(void) const;
+		bool Is_Acted_Tower(BuildingTypeClass const * type) const;
+		template<typename T> T const * Get_First_Acted(DynamicVectorClass<T const *> const & list) const;
+		template<typename T> T const * Get_Preferred(DynamicVectorClass<T const *> const & list) const;
+		template<typename T> bool Owns_Any(CounterClass const & tally, TypeList<T const *> const & list) const;
+		template<typename T> int Count_Owned(CounterClass const & tally, TypeList<T const *> const & list) const;
 		bool AI_Has_Prerequisites(TechnoTypeClass const * type, DynamicVectorClass<BuildingTypeClass const *> & owned, int ownedcount) const;
 		void Make_Base_Nodes(void);
 		static int Base_Cell_Weight_By_Distance(HouseClass const & house, Cell const & cell, int tie_breaker, int context);
@@ -820,6 +830,7 @@ class HouseClass : public AbstractClass
 
 		void Recalc_Power_Drain(void);
 		void Recalc_Radar_Availability(void);
+		bool Can_Use_Radar(void);
 
 		void Update_Present_Super_Weapons(void);
 		void Enable_Available_Super_Weapons(void);
@@ -857,10 +868,10 @@ class HouseClass : public AbstractClass
 		BuildingTypeClass const * Suggest_New_Building(void) const;
 		void Recalc_Center(void);
 		bool Does_Enemy_Building_Exist(StructType) const;
-		void Harvested(int tiberium, TiberiumType slot);
+		void Harvested(int tiberium, TiberiumType slot, IncomeType income);
 		void Harvested_Weed(int weed, int slot);
 		void Spend_Money(int money);
-		void Refund_Money(int money);
+		void Refund_Money(int money, IncomeType income);
 		void Attacked(BuildingClass * source);
 		void Adjust_Power(int adjust);
 		void Adjust_Drain(int adjust);
@@ -936,9 +947,6 @@ class HouseClass : public AbstractClass
 		 */
 		int CurrentDropship;
 
-		/// Unused
-		bool HasCloakGenerator;
-
 		/*
 		 * This is the color that identifies this house on the radar, derived from its color
 		 * scheme in the pixel format the display is currently running in.
@@ -1006,7 +1014,10 @@ class HouseClass : public AbstractClass
 		**	this house. It is presumed that any house that isn't an ally, is therefore
 		**	an enemy. A house is always considered allied with itself.
 		*/
-		unsigned Allies;
+		HouseSet Allies;
+
+		// The houses whose players may order this house's units under shared control.
+		HouseSet ControlGrantees;
 
 		/*
 		**	General low-power related damaged is doled out whenever this timer
@@ -1045,8 +1056,6 @@ class HouseClass : public AbstractClass
 			BuildChoiceClass(UrgencyType urgency=URGENCY_NONE, StructType structure=STRUCT_NONE) : Urgency(urgency), Structure(structure) {};
 			bool operator==(BuildChoiceClass const & ) const {return(false);}
 			bool operator!=(BuildChoiceClass const & ) const {return(true);}
-			HRESULT Save(IStream *) const {return(S_OK);};
-			HRESULT Load(IStream *) {return(S_OK);};
 		};
 
 		static DynamicVectorClass<BuildChoiceClass *> BuildChoice;
@@ -1085,20 +1094,11 @@ class HouseClass : public AbstractClass
 		 */
 		int *BaseAreaMap;
 
-		/// Unused
-		int field_10E20;
-
-		/// Unused
-		double field_10E28;
-
 		/*
 		 * This scales the number of base defenses the computer plans against the value of the
 		 * base it is protecting. It is left at 1.0 throughout, so cost alone decides.
 		 */
 		double DefenseCostMultiplier;
-
-		/// Unused
-		int field_10E38;
 
 		/*
 		 * These are the shares of armor, air and infantry the house expects the enemy to
@@ -1115,4 +1115,58 @@ class HouseClass : public AbstractClass
 		int PowerSurplus;
 };
 
+
+// The caller's tally decides whether a type still under construction counts.
+template<typename T>
+inline bool HouseClass::Owns_Any(CounterClass const & tally, TypeList<T const *> const & list) const
+{
+	for (int index = 0; index < list.Count(); index++) {
+		if (tally.Value(list[index]->HeapID) > 0) {
+			return(true);
+		}
+	}
+	return(false);
+}
+
+
+template<typename T>
+inline int HouseClass::Count_Owned(CounterClass const & tally, TypeList<T const *> const & list) const
+{
+	int count = 0;
+	for (int index = 0; index < list.Count(); index++) {
+		count += tally.Value(list[index]->HeapID);
+	}
+	return(count);
+}
+
+
+// The first entry the country this house builds for may own, or NULL when it may own none.
+template<typename T>
+inline T const * HouseClass::Get_First_Acted(DynamicVectorClass<T const *> const & list) const
+{
+	int mask = Acted_Mask();
+	for (int index = 0; index < list.Count(); index++) {
+		if (mask & list[index]->Ownable) {
+			return(list[index]);
+		}
+	}
+	return(NULL);
+}
+
+
+// For a role that must be priced or queued: the acted entry, else entry 0, else NULL.
+template<typename T>
+inline T const * HouseClass::Get_Preferred(DynamicVectorClass<T const *> const & list) const
+{
+	T const * acted = Get_First_Acted(list);
+	if (acted != NULL) {
+		return(acted);
+	}
+	return(list.Count() > 0 ? list[0] : NULL);
+}
+
+
 HouseClass * House_From_HousesType(HousesType house);
+HouseClass * House_At(int spawn_waypoint);
+HouseClass * House_From_Name(char const * name);
+bool House_Matches(HouseClass const * house, HousesType selector);

@@ -36,6 +36,8 @@
 
 #include "win.h"
 
+#include <float.h>
+#include <intrin.h>
 #include <math.h>
 
 typedef union {
@@ -81,38 +83,48 @@ unsigned int Get_CPU_Rate(unsigned int & high)
 }
 
 
-#if 0
-/***********************************************************************************************
- * Get_CPU_Clock -- Fetches the current CPU clock time.                                        *
- *                                                                                             *
- *    This routine will return the internal Pentium clock accumulator. This accumulator is     *
- *    incremented every clock tick. Since this clock value can get very very large, the value  *
- *    returned is in 64 bits. The low half is returned directly, the high half is stored in    *
- *    location specified.                                                                      *
- *                                                                                             *
- * INPUT:   high  -- Reference to the high value of the 64 bit clock number.                   *
- *                                                                                             *
- * OUTPUT:  Returns with the low half of the CPU clock value.                                  *
- *                                                                                             *
- * WARNINGS:   This instruction is only available on Pentium or later processors.              *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   07/17/1996 JLB : Created.                                                                 *
- *=============================================================================================*/
+/// <summary>
+/// Fetches the processor's time stamp counter, which increments every clock tick. The value
+/// is 64 bits wide; the low half is returned and the high half stored through the reference.
+/// RDTSC is available on every processor the supported minimum hardware covers (SSE2, so a
+/// Pentium 4 or Athlon 64 onward).
+/// </summary>
+/// <param name="high">Receives the high half of the 64 bit clock value.</param>
+/// <returns>unsigned int; the low half of the clock value.</returns>
 unsigned int Get_CPU_Clock(unsigned int & high)
 {
-	int h;
-	int l;
-	__asm {
-		_emit 0Fh
-		_emit 31h
-		mov	[h],edx
-		mov	[l],eax
-	}
-	high = h;
-	return(l);
+	unsigned long long const stamp = __rdtsc();
+
+	high = (unsigned int)(stamp >> 32);
+	return((unsigned int)stamp);
 }
+
+
+/// <summary>
+/// Sets the floating-point control state to the runtime's startup default, which is what
+/// the /fp:precise build assumes: round to nearest, every exception masked, denormals kept,
+/// and on Win32 the x87 unit at 53-bit precision. On x64 it also turns off the FMA3 code
+/// paths of the runtime's transcendental functions, such as sin and pow, so that they give
+/// the same results whether or not the processor has FMA3.
+/// </summary>
+/// <remarks>A graphics or sound driver loaded into the process can change this state, so the
+/// simulation calls this before each scenario and each logic frame.</remarks>
+void Reset_Float_State(void)
+{
+#if defined(_M_IX86)
+	unsigned int const mask = _MCW_EM | _MCW_RC | _MCW_PC | _MCW_DN;
+#else
+	// Precision control does not exist outside the x87 unit, and asking for it is an error.
+	unsigned int const mask = _MCW_EM | _MCW_RC | _MCW_DN;
 #endif
+
+	unsigned int current = 0;
+	_controlfp_s(&current, _CW_DEFAULT, mask);
+
+#if defined(_M_X64)
+	(void)_set_FMA3_enable(0);
+#endif
+}
 
 
 /*
@@ -130,8 +142,6 @@ unsigned int Get_CPU_Clock(unsigned int & high)
 **
 **
 */
-
-#define ASM_RDTSC _asm _emit 0x0f _asm _emit 0x31
 
 // Max # of samplings to allow before giving up and returning current average.
 #define MAX_TRIES			20
@@ -151,12 +161,10 @@ static unsigned long TSC_High;
 /// <remarks>Only call this routine on a processor that supports the RDTSC opcode.</remarks>
 void RDTSC(void)
 {
-	_asm
-	{
-		ASM_RDTSC;
-		mov	TSC_Low, eax
-		mov	TSC_High, edx
-	}
+	unsigned long long const stamp = __rdtsc();
+
+	TSC_Low = (unsigned long)(stamp & 0xFFFFFFFF);
+	TSC_High = (unsigned long)(stamp >> 32);
 }
 
 
@@ -233,8 +241,7 @@ int Get_RDTSC_CPU_Speed(void)
 			QueryPerformanceCounter(&t1);
 		}
 
-		ASM_RDTSC;
-		_asm	mov	stamp0, EAX
+		stamp0 = (unsigned long)(__rdtsc() & 0xFFFFFFFF);
 
 		t0.LowPart = t1.LowPart;		// Reset Initial Time
 		t0.HighPart = t1.HighPart;
@@ -247,8 +254,7 @@ int Get_RDTSC_CPU_Speed(void)
 			QueryPerformanceCounter(&t1);
 		}
 
-		ASM_RDTSC;
-		_asm	mov	stamp1, EAX
+		stamp1 = (unsigned long)(__rdtsc() & 0xFFFFFFFF);
 
 
 		cycles = stamp1 - stamp0;					// # of cycles passed between reads

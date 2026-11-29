@@ -7,7 +7,6 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "partsys.h"
@@ -206,7 +205,7 @@ ParticleClass * ParticleSystemClass::Spawn_Held_Particle(Coord const & coord1, C
 /// <returns>Returns with a pointer to the particle created. Otherwise, NULL is returned.</returns>
 ParticleClass * ParticleSystemClass::Spawn_Particle(ParticleTypeClass * type, Coord const & coord)
 {
-	ParticleClass * particle = new ParticleClass(type, coord, COORD_NONE, NULL);
+	ParticleClass * particle = new ParticleClass(type, coord, COORD_NONE, this);
 	if (particle != NULL) {
 		SystemParticles.Add(particle);
 		return(particle);
@@ -603,7 +602,7 @@ void ParticleSystemClass::Railgun_AI(void)
 		}
 
 		if (Class->IsLaser) {
-			new LaserDrawClass(PositionCoord, SpawnCoord, 0, true, Class->LaserColor, RGBClass(0, 0, 0), RGBClass(0, 0, 0), 10, false, true, 0.5f, 0.0f);
+			new LaserDrawClass(PositionCoord, SpawnCoord, 0, Class->LaserColor, RGBClass(0, 0, 0), RGBClass(0, 0, 0), 10, false, true, 0.5f, 0.0f);
 		}
 
 		IsMarkedForDeletion = true;
@@ -858,9 +857,18 @@ void ParticleSystemClass::Serialize(SaveStreamClass & stream)
 void ParticleSystemClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
+	if (Class != NULL) {
+		crc(Class->Fetch_ID());
+	}
+	crc(CoordOffset.X);
+	crc(CoordOffset.Y);
+	crc(CoordOffset.Z);
 	for (int i = 0; i < SystemParticles.Count(); i++) {
 		crc(SystemParticles[i]->Fetch_ID());
 	}
+	crc(SpawnCoord.X);
+	crc(SpawnCoord.Y);
+	crc(SpawnCoord.Z);
 	if (Source != NULL) {
 		crc(Source->Fetch_ID());
 	}
@@ -869,21 +877,15 @@ void ParticleSystemClass::Compute_CRC(CRCEngine & crc) const
 	}
 	crc(SpawnFrames);
 	crc(Lifetime);
+	crc(SparkSpawnFrames);
+	crc(IsMarkedForDeletion);
+	crc(IsRandomSparkDirection);
 }
 
 
-/// <summary>
-/// Fetches the class identifier for this object.
-/// This routine is part of the persistence support. The save process records the
-/// identifier so that the load process knows what kind of object to build.
-/// </summary>
-/// <param name="retval">Pointer to the class identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE ParticleSystemClass::GetClassID(CLSID * retval)
+ClassID ParticleSystemClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_ParticleSystemClass;
-	return(S_OK);
+	return(ClassID_ParticleSystemClass);
 }
 
 

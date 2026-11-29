@@ -53,7 +53,7 @@ class DelayTimerClass
 		/// of them is always true and this can never return true.
 		bool Is_Ready_To_Close(void) const {return(!Is_Count_Up_Active() && !Is_Count_Down_Active() && !Is_Count_Up_Complete() && !Is_Count_Down_Complete());}
 
-		/// Carries the count in progress to or from a save game.
+		// Carries the count in progress to or from a save game.
 		template<typename S>
 		void Serialize(S & stream)
 		{
@@ -69,7 +69,7 @@ class DelayTimerClass
 		 * frames. Delays are specified in game minutes, so the conversion is performed
 		 * once here and the timer is loaded from the result.
 		 */
-		double Duration;
+		double Duration = 0.0;
 
 		/*
 		 * This is the timer that measures the delay. It runs on game frames rather than

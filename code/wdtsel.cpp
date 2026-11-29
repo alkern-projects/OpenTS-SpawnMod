@@ -8,13 +8,14 @@
  ******************************************************************************/
 
 #include "always.h"
-#include "language\language.h"
+#include "language/language.h"
 
 #include "_keyboar.h"
 #include "_surface.h"
 #include "ccfile.h"
 #include "convert.h"
 #include "data.h"
+#include "gametext.h"
 #include "globals.h"
 #include "ini.h"
 #include "keyboard.h"
@@ -29,9 +30,6 @@
 #include "vector.h"
 #include "wdtnet.h"
 #include "worlddom.h"
-
-#define IID_DEFINED
-#include "wolapi\wolapi.h"
 
 typedef VectorClass<Point2D> POINT2D_LIST;
 
@@ -62,7 +60,6 @@ Selection::Selection(Campaign * campaign, bool vq_anim) :
 	LastHoverZone(-1),
 	WorldMap(campaign->Properties.Get_Map_ID()),
 	MapOrigin(0, 0),
-	RegionDrawer(NULL),
 	TerritoryDrawer(NULL),
 	LogoDrawer(NULL),
 	RegionAnim(NULL),
@@ -128,7 +125,6 @@ Selection::~Selection(void)
 		delete entry;
 	}
 
-	delete RegionDrawer;
 	delete TerritoryDrawer;
 	delete LogoDrawer;
 	delete ClickMapImage;
@@ -236,7 +232,6 @@ void Selection::Init_Regions(INIClass const & ini, const char * section, bool vq
 	Add_Animation(RegionAnim);
 
 	sprintf(buffer, "%s%s.pal", faction_name, region_name);
-	RegionDrawer = Create_Drawer(buffer);
 	TerritoryDrawer = Create_Drawer(buffer);
 
 	ini.Get_String(section, "ClickMap", 0, buffer, sizeof(buffer));
@@ -367,7 +362,6 @@ Territory * Selection::Pick_Territory(void)
 	Keyboard->Clear();
 
 	while (!canceled) {
-		g_pChat->PumpMessages();
 		Wait_For_Focus();
 		Point2D point(MouseCursor->Get_Mouse_X(), MouseCursor->Get_Mouse_Y());
 
@@ -1018,6 +1012,8 @@ void Selection::Set_Text(char const * text, int start_delay)
 
 	if (text != NULL) {
 		strncpy(Text, text, sizeof(Text));
+		Text[sizeof(Text) - 1] = '\0';
+		Game_Text_Lines_In_Place(Text);
 		MSPrintAnim::Word_Wrap(Text, sizeof(Text), Font, TextRect.Width);
 		TextAnim = new MSPrintAnim(Text, TextRect.X, TextRect.Y, Font, TextRect, start_delay, 1, true, true);;
 		TextAnim->Set_Transient(true);

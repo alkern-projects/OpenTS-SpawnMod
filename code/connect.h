@@ -97,11 +97,14 @@
 ********************************* Includes **********************************
 */
 #include "combuf.h"
+#include "netadmit.h"
+#include "nettiming.h"
+
+#include <optional>
 
 /*
 ********************************** Defines **********************************
 */
-#define CONN_DEBUG	0
 #pragma pack(push,1)
 /*---------------------------------------------------------------------------
 This structure is the header prefixed to any packet sent by the application.
@@ -114,9 +117,9 @@ PacketID:		This is a unique numerical ID for this packet.  The Connection
 					sets this ID on all packets sent out.
 ---------------------------------------------------------------------------*/
 struct CommHeaderType {
-	unsigned short MagicNumber;
-	unsigned char Code;
-	unsigned int PacketID;
+	std::uint16_t MagicNumber;
+	std::uint8_t Code;
+	std::uint32_t PacketID;
 };
 #pragma pack(pop)
 
@@ -133,18 +136,17 @@ class ConnectionClass
 		These are the possible values for the Code field of the CommHeaderType:
 		.....................................................................*/
 		enum ConnectionEnum {
-			PACKET_DATA_ACK,    // this is a data packet requiring an ACK
-			PACKET_DATA_NOACK,  // this is a data packet not requiring an ACK
-			PACKET_ACK,         // this is an ACK for a packet
-			PACKET_COUNT        // for computational purposes
+			PACKET_DATA_ACK = static_cast<int>(NetAdmission::PacketCode::DATA_ACK),       // this is a data packet requiring an ACK
+			PACKET_DATA_NOACK = static_cast<int>(NetAdmission::PacketCode::DATA_NOACK),   // this is a data packet not requiring an ACK
+			PACKET_ACK = static_cast<int>(NetAdmission::PacketCode::ACK),                 // this is an ACK for a packet
+			PACKET_COUNT = static_cast<int>(NetAdmission::PacketCode::COUNT)              // for computational purposes
 		};
 
 		/*.....................................................................
 		Constructor/destructor.
 		.....................................................................*/
-		ConnectionClass (int numsend, int numrecieve, int maxlen,
-			unsigned short magicnum, unsigned int retry_delta,
-			unsigned int max_retries, unsigned int timeout, int extralen = 0);
+		ConnectionClass (int numsend, int numrecieve, int maxlen, unsigned short magicnum, unsigned int retry_delta,
+			unsigned int max_retries, unsigned int timeout, int extralen = 0, NetTiming::MillisecondClock const *clock = nullptr);
 		virtual ~ConnectionClass (void);
 
 		/*.....................................................................
@@ -157,7 +159,7 @@ class ConnectionClass
 		.....................................................................*/
 		virtual int Send_Packet (void * buf, int buflen, int ack_req);
 		virtual int Receive_Packet (void * buf, int buflen);
-		virtual int Get_Packet (void * buf, int * buflen);
+		virtual int Get_Packet (void * buf, int capacity, int * buflen);
 
 		/*.....................................................................
 		The main polling routine for the connection.  Should be called as often
@@ -184,6 +186,8 @@ class ConnectionClass
 		unsigned int Time_Out (void) { return(Timeout); }
 		void Set_TimeOut (unsigned int t) { Timeout = t;}
 		unsigned int Max_Packet_Len (void) { return(MaxPacketLen); }
+		void Reset_Round_Trip_Time(void) {RoundTripEstimator.Reset();}
+		std::optional<NetTiming::Milliseconds> Smoothed_Round_Trip_MS(void) const;
 		static const char * Command_Name(int command);
 
 		int Num_Resends(void) const { return(NumResends); }
@@ -191,6 +195,19 @@ class ConnectionClass
 		int Percent_Lost(void) const { return(PercentLost); }
 		int Missed_Overall(void) const { return(MissedOverall); }
 		int Missed_Magic(void) const { return(MissedMagic); }
+		bool Is_Bad(void) const { return(IsBad); }
+
+		enum PacketDropReasonType {
+			CONNECTION_DROP_SHORT_HEADER,
+			CONNECTION_DROP_INVALID_CODE,
+			CONNECTION_DROP_INVALID_LENGTH,
+			CONNECTION_DROP_EMPTY_DATA,
+			CONNECTION_DROP_OVERSIZED_DATA,
+			CONNECTION_DROP_OUTPUT_TOO_SMALL,
+			CONNECTION_DROP_COUNT
+		};
+
+		unsigned int Dropped_Packets(PacketDropReasonType reason) const;
 
 		/*.....................................................................
 		The packet "queue"; this non-sequenced version isn't really much of
@@ -214,8 +231,10 @@ class ConnectionClass
 		is protected; it's only called by the ACK/Retry logic, not the
 		application.
 		.....................................................................*/
-		virtual int Send(char *buf, int buflen, void *extrabuf,
-			int extralen) = 0;
+		virtual int Send(char *buf, int buflen, void *extrabuf, int extralen) = 0;
+		virtual bool Adaptive_Timing_Enabled(void) const {return(true);}
+		void Record_Packet_Drop(PacketDropReasonType reason);
+		void Record_Admission_Drop(NetAdmission::Error error, unsigned char code);
 
 		/*
 		 * This is the number of times a packet had to be transmitted again because no ACK
@@ -242,6 +261,7 @@ class ConnectionClass
 		 * match this connection's, meaning they came from some other product.
 		 */
 		int MissedMagic;
+		unsigned int DroppedPackets[CONNECTION_DROP_COUNT];
 
 		/*.....................................................................
 		This is the maximum packet length, including our own internal header.
@@ -276,6 +296,11 @@ class ConnectionClass
 		on a packet, the connection is probably broken.
 		.....................................................................*/
 		unsigned int Timeout;
+
+		// An injected clock must outlive the connection.
+		NetTiming::MillisecondClock const *MillisecondTime;
+		NetTiming::RttEstimator RoundTripEstimator;
+		bool IsBad = false;
 
 		/*.....................................................................
 		Running totals of # of packets we send & receive which require an ACK,

@@ -39,16 +39,17 @@
  *   TEventClass::operator () -- Action operator to see if event is satisfied.                 *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "tevent.h"
 
+#include "_rules.h"
 #include "building.h"
 #include "builtype.h"
 #include "globals.h"
 #include "house.h"
 #include "incdec.h"
+#include "rules.h"
 #include "savestream.h"
 #include "scenario.h"
 #include "sun.h"
@@ -289,21 +290,25 @@ bool TEventClass::operator () (TEventType event, HouseClass const * house, Objec
 	*/
 	if (Event == TEVENT_PLAYER_ENTERED || Event == TEVENT_CROSS_HORIZONTAL || Event == TEVENT_CROSS_VERTICAL || Event == TEVENT_ENTERS_ZONE) {
 		if (event != Event) return(false);
-		if (!object || (Data.House != HOUSE_NONE && object->Owner() != House_From_HousesType(Data.House)->HeapID)) return(false);
+		if (!object) return(false);
+		if (Data.House != HOUSE_NONE) {
+			HouseClass * owner = House_From_HousesType(Data.House);
+			if (owner == NULL || object->Owner() != owner->HeapID) return(false);
+		}
 		tripped = true;
 		return(true);
 	}
 	else if (Event == TEVENT_NEAR_WAYPOINT) {
 		if (event != Event) return(false);
 		Coord waypoint_coord(Scen->Get_Waypoint_Coord(Data.Value));
-		if (object->Distance(waypoint_coord) > (CELL_LEPTON_W*5)) {
+		if (object->Distance(waypoint_coord) > Rule->ComesNearWaypointDistance) {
 			return(false);
 		}
 		return(true);
 	}
 	else if (Event == TEVENT_ATTACKED_BY) {
 		if (event != Event) return(false);
-		if (source == NULL || Data.House != source->House->HeapID) {
+		if (source == NULL || House_From_HousesType(Data.House) != source->House) {
 			return(false);
 		}
 	}
@@ -487,18 +492,23 @@ bool TEventClass::operator () (TEventType event, HouseClass const * house, Objec
  * HISTORY:                                                                                    *
  *   11/28/1995 JLB : Created.                                                                 *
  *=============================================================================================*/
-void TEventClass::Build_INI_Entry(char * ptr) const
+void TEventClass::Build_INI_Entry(char * ptr, std::size_t size) const
 {
 	int code = 0;
 	int val = Data.Value;
 	NeedType need = Event_Needs(Event);
+
+	// The caller has already put the event count and a comma in the buffer, so this appends.
+	std::size_t const used = strlen(ptr);
+	if (used >= size) {
+		return;
+	}
+
 	if (Team != NULL) {
 		code = 1;
-		ptr += strlen(ptr);
-		wsprintf(ptr, "%d,%d,%s", Event, code, (char const *)Team->IniName);
+		snprintf(ptr + used, size - used, "%d,%d,%s", Event, code, (char const *)Team->IniName);
 	} else {
-		ptr += strlen(ptr);
-		wsprintf(ptr, "%d,%d,%d", Event, code, val);
+		snprintf(ptr + used, size - used, "%d,%d,%d", Event, code, val);
 	}
 }
 
@@ -828,25 +838,16 @@ void TEventClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 
-	if (Next != NULL) crc(Next->Fetch_ID());
+	if (Next != NULL) crc(Next->HeapID);
 	crc(Event);
-	if (Team != NULL) crc(Team->Fetch_ID());
+	if (Team != NULL) crc(Team->HeapID);
 	crc((int)Data.Value);
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is used by the persistence machinery to recognize what kind of object it
-/// is about to load back.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE TEventClass::GetClassID(CLSID * retval)
+ClassID TEventClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_EventClass;
-	return(S_OK);
+	return(ClassID_EventClass);
 }
 
 

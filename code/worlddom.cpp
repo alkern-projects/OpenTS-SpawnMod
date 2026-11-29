@@ -15,15 +15,18 @@
 #include "_pk.h"
 #include "addon.h"
 #include "grphmenu.h"
-#include "language\language.h"
+#include "language/language.h"
 #include "mapgen.h"
 #include "mixfile.h"
-#include "ownrdraw.h"
 #include "wdtnet.h"
-#include "wonline.h"
 
 
 using namespace WorldDominationTour;
+
+
+// The name a tour campaign is recorded under. The online service that supplied it is
+// gone, so it stays empty until a tour server can be reached again.
+static char g_NickName[40];
 
 
 extern WDTPointer<WDTState> g_WDTNewState;
@@ -33,51 +36,6 @@ extern WDTPointer<void> g_WDTUnusedPointer2;
 extern WDTPointer<Campaign> g_WDTNewCampaign;
 extern WDTPointer<Campaign> g_WDTResumedCampaign;
 
-
-
-/// <summary>
-/// Handles the dialog messages for the tour side choice menu.
-/// This routine gives the owner draw default handler first refusal and, for a button it
-/// does not consume, records the player's choice in the dialog result.
-/// </summary>
-/// <returns>
-/// Returns with the result of the owner draw handler, or FALSE if it left the message alone.
-/// </returns>
-BOOL CALLBACK WDT_Faction_Choice_Menu_Proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
-{
-	int* retval;
-
-	int rc = OwnerDraw::Default_Dialog_Proc(window, message, wparam, lparam);
-
-	if (rc == 0) {
-
-		switch (message) {
-			case WM_COMMAND: {
-				retval = (int *)GetWindowLong(window, DWL_USER);
-				switch (LOWORD(wparam)) {
-					case IDC_PICKCLAN_JOIN:
-						*retval = 1;
-						break;
-
-					case IDC_PICKCLAN_GDI:
-						*retval = 2;
-						break;
-
-					case IDC_PICKCLAN_NOD:
-						*retval = 3;
-						break;
-
-					case IDC_CANCEL:
-						*retval = 4;
-						break;
-				}
-				break;
-			}
-		}
-		return(FALSE);
-	}
-	return(rc);
-}
 
 
 /// <summary>
@@ -101,6 +59,18 @@ int Do_WDT_Faction_Choice_Menu(void)
 }
 
 int g_WDTChosenSide;
+
+
+/// <summary>
+/// Asks the tour server for the campaign cycle the player is to fight in next.
+/// </summary>
+/// <returns>bool; Was a cycle obtained? Never, at present: the tour was reached over an
+/// online service that has been retired, and nothing has taken over its side of this
+/// exchange, so a tour game can get no further than the side choice.</returns>
+bool Request_WDT_Cycle(void)
+{
+	return(false);
+}
 
 
 /// <summary>
@@ -161,7 +131,6 @@ bool WDT_Setup_Game(bool first_time)
 				valid = WDT_Select_Campaign(campaign, first_time);
 				intro_pending = false;
 				if (valid) {
-					g_MaxPlayers = 0;
 					RandomMapGen.SeedData.Fixup_WDT_Settings();
 				} else {
 					choose = true;

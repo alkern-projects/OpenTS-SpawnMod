@@ -127,6 +127,7 @@
 #include "swizzle.h"
 #include "tactical.h"
 #include "tag.h"
+#include "ambient.h"
 #include "tagtype.h"
 #include "tracker.h"
 
@@ -188,6 +189,7 @@ ObjectClass::ObjectClass(void) :
 /// </summary>
 ObjectClass::~ObjectClass(void)
 {
+	AmbientSounds.Detach(this);
 	ObjectsToDelete.Delete(this);
 	Objects.Delete(this);
 	ObjectPtrTracker.Delete(this);
@@ -1068,7 +1070,7 @@ bool ObjectClass::Select(void)
 	if (CurrentObject.Count() > 0) {
 		HouseClass * tryhptr = Owner_HouseClass();
 		HouseClass * oldhptr = CurrentObject[0]->Owner_HouseClass();
-		if (oldhptr->Is_Player_Control() != tryhptr->Is_Player_Control() || !oldhptr->Is_Player_Control()) {
+		if (oldhptr->Is_Player_Commanded() != tryhptr->Is_Player_Commanded() || !oldhptr->Is_Player_Commanded()) {
 			Unselect_All();
 		}
 	}
@@ -1319,6 +1321,7 @@ bool ObjectClass::Limbo(void)
 		Unselect();
 
 		Detach_All();
+		AmbientSounds.Detach(this);
 
 		if (RTTI != RTTI_BUILDING || ((BuildingClass *)this)->Class->ToTile == NULL) {
 			Mark(MARK_UP);
@@ -1332,7 +1335,7 @@ bool ObjectClass::Limbo(void)
 		/*
 		**	Remove the object from the logic processing list.
 		*/
-		if (Class_Of() != NULL && Class_Of()->IsSentient && (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH || Fetch_ID() != -2)) {
+		if (Class_Of() != NULL && Class_Of()->IsSentient) {
 			Logic.Remove(this);
 		}
 
@@ -1405,7 +1408,7 @@ bool ObjectClass::Unlimbo(Coord const & coord, Dir256 )
 
 					if (objclass != NULL) {
 
-						if (objclass->IsSentient && (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH || Fetch_ID() != -2)) {
+						if (objclass->IsSentient) {
 							Logic.Submit(this);
 						}
 
@@ -1558,7 +1561,7 @@ void ObjectClass::Detach_All(bool all)
  * HISTORY:                                                                                    *
  *   09/24/1994 JLB : Created.                                                                 *
  *=============================================================================================*/
-RadioMessageType ObjectClass::Receive_Message(RadioClass *, RadioMessageType message, int & )
+RadioMessageType ObjectClass::Receive_Message(RadioClass *, RadioMessageType message, intptr_t & )
 {
 	assert(this != NULL);
 
@@ -2247,27 +2250,25 @@ void ObjectClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 
+	crc(Riser.X);
+	crc(Riser.Y);
+	crc(Riser.Z);
 	if (Next != NULL) {
 		crc(Next->Fetch_ID());
 	}
-
-	if (Tag != NULL) {
-		crc(Tag->Fetch_ID());
-	}
-
+	// A tag is never given an ID, so its type's heap position is hashed, or -1 for none.
+	crc(Tag != NULL ? Tag->Class->Fetch_Heap_ID() : -1);
 	crc(Strength);
 	crc(IsDown);
 	crc(IsToDamage);
-	if (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH) {
-		crc(IsToDisplay);
-		crc(IsSelected);
-	}
 	crc(IsInLimbo);
 	crc(IsAnimAttached);
 	crc(IsOnBridge);
 	crc(IsFalling);
 	crc(IsToExplode);
 	crc(IsActive);
+	crc((int)Layer);
+	crc(IsSubmittedToLayer);
 	crc(Position.X);
 	crc(Position.Y);
 	crc(Position.Z);

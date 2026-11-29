@@ -38,7 +38,6 @@
  *   BulletTypeClass::operator new -- Allocates a bullet type object from the special heap.    *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "bullettype.h"
@@ -277,7 +276,9 @@ void BulletTypeClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 	crc(IsAirburst);
+	crc(IsFloater);
 	crc(IsHigh);
+	crc(IsVeryHigh);
 	crc(IsShadow);
 	crc(IsArcing);
 	crc(IsDropping);
@@ -290,12 +291,16 @@ void BulletTypeClass::Compute_CRC(CRCEngine & crc) const
 	crc(IsAntiGround);
 	crc(IsDegenerate);
 	crc(IsBouncy);
+	crc(IsSplits);
+	crc(IsAntiVehicle);
+	crc(Cluster);
+	if (AirburstWeapon != NULL) crc(AirburstWeapon->Fetch_ID());
 	crc(Elasticity);
 	crc(Acceleration);
+	if (Trailer != NULL) crc(Trailer->Fetch_ID());
 	crc(ROT);
-	crc(Arming);
-	crc(IsSplits);
 	crc(RetargetAccuracy);
+	crc(Arming);
 }
 
 
@@ -356,15 +361,9 @@ void BulletTypeClass::Serialize(SaveStreamClass & stream)
 }
 
 
-/// <summary>
-/// Fetches the class identifier that the save game code stores for this object.
-/// </summary>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE BulletTypeClass::GetClassID(CLSID * retval)
+ClassID BulletTypeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_BulletTypeClass;
-	return(S_OK);
+	return(ClassID_BulletTypeClass);
 }
 
 

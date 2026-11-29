@@ -33,7 +33,7 @@ class SuperWeaponTypeClass : public AbstractTypeClass
 		SuperWeaponTypeClass(char const * ininame = NULL);
 		virtual ~SuperWeaponTypeClass(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
+		virtual ClassID Class_ID(void) const override;
 
 		virtual void Serialize(SaveStreamClass & stream) override;
 		virtual void Post_Load(void) override;
@@ -94,6 +94,12 @@ class SuperWeaponTypeClass : public AbstractTypeClass
 		ShapeSet const * CameoData;
 
 		/*
+		 * Where this super weapon's cameo sorts among the others of its kind on the sidebar,
+		 * lowest first.
+		 */
+		int CameoSortOrder;
+
+		/*
 		 * This is the mouse action the player performs to aim this super weapon. It decides
 		 * the cursor shown over the map and is how the click finds its way back here.
 		 */
@@ -130,6 +136,11 @@ class SuperWeaponTypeClass : public AbstractTypeClass
 		 * after every firing, so something else must decide when it becomes ready.
 		 */
 		bool IsManualControl;
+
+		/*
+		 * Optional description for the sidebar tooltip.
+		 */
+		std::string Description;
 };
 
 SuperWeaponType Special_From_Name(char const * name);

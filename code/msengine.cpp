@@ -14,7 +14,7 @@
 #include "_surface.h"
 #include "conquer.h"
 #include "dbgprint.h"
-#include "dsaudio.h"
+#include "audio/audioengine.h"
 #include "globals.h"
 #include "goptions.h"
 #include "video.h"
@@ -28,7 +28,9 @@
 #include "color.hh"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
+#include <thread>
 
 
 /// <summary>
@@ -377,7 +379,7 @@ void MSEngine::Wait_Delay(int delay)
 				timer.Start();
 			}
 
-			Sleep(0);
+			std::this_thread::yield();
 
 		} while (timer.Value() > 0);
 
@@ -406,7 +408,7 @@ void MSEngine::Wait_For_Focus(void)
 
 		while (!GameInFocus) {
 			DebugString("MSEngine - Sleeping\n");
-			Sleep(500);
+			std::this_thread::sleep_for(std::chrono::milliseconds(500));
 			Windows_Message_Handler();
 		}
 
@@ -449,14 +451,14 @@ bool MSEngine::Add_Sound_Effect(char const * name, char const * file_name)
 /// <param name="volume">Volume to play at, before the player's sound option is applied.</param>
 void MSEngine::Play_Sound_Effect(char const * name, int volume)
 {
-	if (name == NULL || !Audio_Available()) {
+	if (name == NULL || !AudioEngine.Is_Available()) {
 		return;
 	}
 
 	for (int i = 0; i < Sounds.Count(); i++) {
 		MSSfx * sfx = Sounds[i];
 		if (stricmp(name, sfx->Get_Name()) == 0) {
-			sfx->Play(volume * Options.SoundVolume);
+			sfx->Play(volume);
 			break;
 		}
 	}

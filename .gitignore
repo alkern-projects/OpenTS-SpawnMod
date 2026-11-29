@@ -36,7 +36,12 @@ cmake_install.cmake
 *.swp
 *.code-workspace
 .idea/
-.vscode/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/settings.json
+!.vscode/c_cpp_properties.clang.example.json
 .history/
 /.cache/
 /.clangd
@@ -49,3 +54,9 @@ __pycache__/
 # Manual tooling temp snapshots (interrupted manage.py runs)
 manual/data/.manual-check-*/
 manual/data/.manual-generate-*/
+
+# Agent worktrees, which are checkouts of this repository placed inside it
+/.claude/worktrees/
+
+# Owner-local documents (untracked adjudication material)
+/docs/local/

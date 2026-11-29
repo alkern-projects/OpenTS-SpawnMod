@@ -1,10 +1,10 @@
 ---
 key: GDIBaseDefenseCoefficient
-summary: Scales how many base defenses every computer house except one named "Nod" plans against its accumulated build cost.
-see_also: ["system:ai-base-building"]
+summary: Seeds the first side's AIBaseDefenseCoefficient.
+see_also: [AIBaseDefenseCoefficient, "system:ai-base-building"]
 when_omitted:
   kind: value
   value: "1"
 ---
 
-The coefficient applies to every house whose country name is not "Nod", including one named neither side, and it is read only while [the base plan is assembled](/systems/ai-base-building/#building-the-plan). Raising it multiplies the placeholders the plan carries; at `0` the plan reaches its extra defenses without a single interleaved one.
+When a rules file sets this key, its value becomes the [`AIBaseDefenseCoefficient`](/keys/aibasedefensecoefficient/) of the first side listed in [`[Sides]`](/formats/rules-registries/). An `AIBaseDefenseCoefficient=` in that side's section of the same file overrides it. A file that omits this key leaves the side's coefficient as it was. Nothing else reads the key.

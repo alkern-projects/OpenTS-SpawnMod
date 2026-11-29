@@ -47,10 +47,10 @@
 #include "airctype.h"
 #include "building.h"
 #include "cell.h"
+#include "classids.h"
 #include "foot.h"
 #include "globals.h"
 #include "house.h"
-#include "ilocos.h"
 #include "incdec.h"
 #include "inline.h"
 #include "mouse.h"
@@ -216,15 +216,15 @@ static FootClass * _Create_Group(TeamTypeClass const * teamtype)
 
 				switch (teamtype->VeteranLevel) {
 					case 0:
-						temp->Veterancy.Set_Dumbass(true);
+						temp->Veterancy.Set_Dumbass();
 						break;
 					case 1:
 						break;
 					case 2:
-						temp->Veterancy.Set_Veteran(true);
+						temp->Veterancy.Set_Veteran(false);
 						break;
 					case 3:
-						temp->Veterancy.Set_Elite(true);
+						temp->Veterancy.Set_Elite(false);
 						break;
 				}
 
@@ -284,7 +284,7 @@ static FootClass * _Create_Group(TeamTypeClass const * teamtype)
 	**	objects to be passengers on the transport.
 	*/
 	if (transport != NULL && object != NULL) {
-		transport->Cargo.Attach(object);
+		transport->Cargo.Attach_Group(object);
 
 		/*
 		**	HACK ALERT! If the this team has an unload mission, then flag the transport
@@ -421,32 +421,33 @@ bool Do_Reinforcements(TeamTypeClass const * teamtype, WAYPOINT wp)
 	/*
 	**	perform some preliminary checks for validity.
 	*/
-	if (!teamtype || !teamtype->TaskForce->ClassCount) return(false);
+	if (!teamtype || !teamtype->TaskForce->ClassCount || teamtype->House == NULL) return(false);
 
-	AircraftTypeClass const * dshp = AircraftTypes[AircraftTypeClass::From_Name("DSHP")];
-	if (teamtype->TaskForce->ClassCount == 1 && teamtype->TaskForce->Members[0].Class == dshp && teamtype->House->CurrentDropship < 3) {
+	AircraftType const dshp_type = AircraftTypeClass::From_Name("DSHP");
+	AircraftTypeClass const * dshp = (dshp_type != AIRCRAFT_NONE) ? AircraftTypes[dshp_type] : NULL;
+	if (dshp != NULL && teamtype->TaskForce->ClassCount == 1 && teamtype->TaskForce->Members[0].Class == dshp && teamtype->House->CurrentDropship < 3) {
 
-		if (!PlayerPtr->DropshipLoadouts[PlayerPtr->CurrentDropship].EntryCount) {
-			return(NULL);
+		if (!teamtype->House->DropshipLoadouts[teamtype->House->CurrentDropship].EntryCount) {
+			return(false);
 		}
 
-		TaskForceClass * dropship_taskforce = new TaskForceClass;
+		// These types get fixed names, since an unnamed type is named after its address and
+		// every machine hashes the name.
+		TaskForceClass * dropship_taskforce = new TaskForceClass("DropshipTaskForce");
 		dropship_taskforce->Members[0] = EnlistedMemberClass(1, dshp);
 
 		int classcount;
-		for (classcount = 1; classcount <= PlayerPtr->DropshipLoadouts[PlayerPtr->CurrentDropship].EntryCount; classcount++) {
+		for (classcount = 1; classcount <= teamtype->House->DropshipLoadouts[teamtype->House->CurrentDropship].EntryCount; classcount++) {
 			TechnoTypeClass const * obj = teamtype->House->DropshipLoadouts[teamtype->House->CurrentDropship].Fetch(classcount - 1);
 			dropship_taskforce->Members[classcount] = EnlistedMemberClass(1, obj);
 		}
 		dropship_taskforce->ClassCount = classcount;
 
 		TeamTypeClass * dropship_teamtype = new TeamTypeClass;
-		static char name[24];
-		strcpy(name, dropship_teamtype->IniName);
 		memcpy(dropship_teamtype, teamtype, sizeof(TeamTypeClass));
 		dropship_teamtype->TaskForce = dropship_taskforce;
-		dropship_teamtype->IniName = TStringID<24>(name);
-		dropship_teamtype->GivenName = TStringID<48>(name);
+		dropship_teamtype->IniName = TStringID<24>("DropshipTeam");
+		dropship_teamtype->GivenName = TStringID<48>("DropshipTeam");
 
 		dropship_teamtype->IsDropship = true;
 		teamtype->House->CurrentDropship++;
@@ -533,7 +534,7 @@ inline bool _Can_Burrow(FootClass * object)
 {
 	while (object != NULL) {
 		TechnoTypeClass const * tclass = object->TClass;
-		if (tclass->Locomotor != CLSID_TunnelLocomotion) {
+		if (tclass->Locomotor != ClassID_TunnelLocomotion) {
 			return(false);
 		}
 		object = (FootClass *)object->Next;

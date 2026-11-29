@@ -7,7 +7,6 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "tube.h"
@@ -158,26 +157,27 @@ void TubeClass::Write_INI(CCINIClass & ini)
 /// </summary>
 void TubeClass::Read_INI(CCINIClass const & ini)
 {
-	char buffer[INIClass::MAX_LINE_LENGTH];
+	// A field missing from a tunnel line reads as the fallback instead of being handed to atoi.
+	auto field = [](char const * token, int fallback) {return(token != NULL ? atoi(token) : fallback);};
 
 	int count = ini.Entry_Count(INI_NAME);
 
 	for (int index = 0; index < count; index++) {
 
 		char const * entry = ini.Get_Entry(INI_NAME, index);
-		ini.Get_String(INI_NAME, entry, NULL, buffer, sizeof(buffer));
+		std::string line = ini.Get_String(INI_NAME, entry);
 
 		TubeClass * tube = new TubeClass(Cell(0,0));
 
-		tube->Enter.X = atoi(strtok(buffer, ","));
-		tube->Enter.Y = atoi(strtok(NULL, ","));
-		tube->EnterDir = (FacingType)atoi(strtok(NULL, ","));
-		tube->Exit.X = atoi(strtok(NULL, ","));
-		tube->Exit.Y = atoi(strtok(NULL, ","));
+		tube->Enter.X = field(strtok(line.data(), ","), 0);
+		tube->Enter.Y = field(strtok(NULL, ","), 0);
+		tube->EnterDir = (FacingType)field(strtok(NULL, ","), 0);
+		tube->Exit.X = field(strtok(NULL, ","), 0);
+		tube->Exit.Y = field(strtok(NULL, ","), 0);
 
 		tube->Count = -1;
 		for (int dir = 0; dir < 100; dir++) {
-			tube->Dirs[dir] = (FacingType)atoi(strtok(NULL, ","));
+			tube->Dirs[dir] = (FacingType)field(strtok(NULL, ","), (int)FACING_NONE);
 			tube->Count++;
 			if (tube->Dirs[dir] == FACING_NONE) break;
 		}
@@ -266,16 +266,7 @@ RTTIType TubeClass::Fetch_RTTI(void) const
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is used by the save game system so that it knows what kind of object to
-/// construct when the stream is read back in.
-/// </summary>
-/// <param name="retval">Pointer to the place to store the class identifier.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE TubeClass::GetClassID(CLSID * retval)
+ClassID TubeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_TubeClass;
-	return(S_OK);
+	return(ClassID_TubeClass);
 }

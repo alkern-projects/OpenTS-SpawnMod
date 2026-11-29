@@ -88,6 +88,7 @@
 #include "_tactica.h"
 #include "_vanim.h"
 #include "_warhead.h"
+#include "_ui.h"
 #include "_weapon.h"
 #include "_xmouse.h"
 #include "aircraft.h"
@@ -105,37 +106,41 @@
 #include "crc.h"
 #include "data.h"
 #include "dbgprint.h"
+#include "desyncdlg.h"
 #include "dsurface.h"
 #include "empulse.h"
 #include "factory.h"
 #include "getcpu.h"
 #include "globals.h"
-#include "goptions.h"
 #include "house.h"
 #include "houstype.h"
 #include "incdec.h"
 #include "infantry.h"
 #include "infatype.h"
-#include "internet.h"
 #include "ipxmgr.h"
 #include "keyboard.h"
-#include "language\language.h"
+#include "language/language.h"
+#include "launcher.h"
 #include "light.h"
 #include "mainloop.h"
 #include "mono.h"
+#include "mpu.h"
 #include "msgbox.h"
 #include "msgloop.h"
 #include "netdlg.h"
+#include "netglobal.h"
+#include "netpacket.h"
 #include "netshare.h"
+#include "nettiming.h"
 #include "opents_build.h"
 #include "overlay.h"
 #include "overtype.h"
-#include "ownrdraw.h"
 #include "particle.h"
 #include "partsys.h"
 #include "psystype.h"
 #include "ptype.h"
 #include "rules.h"
+#include "savemgr.h"
 #include "scenario.h"
 #include "scheme.h"
 #include "script.h"
@@ -143,8 +148,11 @@
 #include "side.h"
 #include "smudge.h"
 #include "smudtype.h"
+#include "statehash.h"
 #include "stats.h"
 #include "stimer.h"
+#include "syncrechook.h"
+#include "syncreport.h"
 #include "tactical.h"
 #include "taction.h"
 #include "tag.h"
@@ -156,6 +164,10 @@
 #include "trigger.h"
 #include "trigtype.h"
 #include "tube.h"
+#include "ui/screens/diplomacy/uidiplomacy.h"
+#include "ui/screens/reconnect/uireconnect.h"
+#include "ui/uienginehost.h"
+#include "ui/uishell.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vanim.h"
@@ -164,16 +176,18 @@
 #include "warhead.h"
 #include "waypoint.h"
 #include "weapon.h"
-#include "windlg.h"
 #include "winstub.h"
-#include "wolapi/wolapi.h"
-#include "wonline.h"
 #include "wsproto.h"
 
 #include "special.hh"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <ctime>
+#include <optional>
+#include <string>
+#include <vector>
 
 
 /********************************** Defines *********************************/
@@ -184,7 +198,6 @@
 //---------------------------------------------------------------------------
 // GameCRC is the current computed CRC value for this frame.
 // CRC[] is a record of our last 32 game CRC's.
-// ColorNames is for debug output in Print_CRCs
 //---------------------------------------------------------------------------
 static unsigned int GameCRC;
 static unsigned int CRC[256] =
@@ -236,7 +249,21 @@ enum RetcodeType {
 	RC_SCENARIO_MISMATCH,   // scenario mismatch
 	RC_NOT_RESPONDING,      // other player not responding (timeout/hung up)
 	RC_CANCEL,              // user cancelled
+	RC_LOAD_PENDING,        // every machine agreed to load a save; the main loop performs it
 };
+
+
+static Launch::ScenarioEnd Wait_Failure_End(RetcodeType rc)
+{
+	switch (rc) {
+		case RC_SCENARIO_MISMATCH:
+			return(Launch::ScenarioEnd::START_MISMATCH);
+		case RC_CANCEL:
+			return(Launch::ScenarioEnd::WAIT_CANCELLED);
+		default:
+			return(Launch::ScenarioEnd::CONNECTION_LOST);
+	}
+}
 
 
 struct FrameSyncStruct {
@@ -270,6 +297,32 @@ FrameSyncStruct SyncBarFrameSync[MAX_PLAYERS - 1];
 BasicTimerClass<SystemTimerClass> SentFrameSyncTimer;
 FrameSyncStruct TheirFrameSync[MAX_PLAYERS - 1];
 unsigned short SentCommandCount;								// # cmds I've sent out
+// Frame of the previous Execute_DoList call; a send-period decrease can skip an event's frame.
+static int LastExecutedFrame = -1;
+
+// How often a frame packet asks for an acknowledgement while a link is still unmeasured.
+constexpr int ROUND_TRIP_PROBE_FRAMES = 32;
+constexpr NetTiming::Milliseconds WAITED_ON_MINIMUM = 100;
+static int LastRoundTripProbeFrame = -ROUND_TRIP_PROBE_FRAMES;
+
+static std::array<unsigned int, static_cast<std::size_t>(NetPacket::DecodeError::COUNT)>
+	NetworkPacketDrops = {};
+static constexpr std::uint32_t MAXIMUM_REPORTED_FRAME_LEAD = 250;
+
+
+/// <summary>Records and rate-limits one stable event-packet rejection reason.</summary>
+void Record_Network_Packet_Drop(NetPacket::DecodeError error)
+{
+	std::size_t const index = static_cast<std::size_t>(error);
+	if (error == NetPacket::DecodeError::NONE || index >= NetworkPacketDrops.size()) {
+		return;
+	}
+
+	unsigned int const count = ++NetworkPacketDrops[index];
+	if (count == 1 || (count & (count - 1)) == 0) {
+		DebugString("Network event packet drop [%s]: %u\n", NetPacket::Error_Name(error), count);
+	}
+}
 
 
 
@@ -281,10 +334,9 @@ static void Queue_AI_Normal(void);
 static void Queue_AI_Multiplayer(void);
 static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	int resend_delta, int dialog_time, int timeout, char *multi_packet_buf,
-	int my_sent, FrameSyncStruct *their);
-static void Generate_Timing_Event(ConnManClass *net, int my_sent);
-static void Generate_Real_Timing_Event(ConnManClass *net, int my_sent);
-static void Generate_Process_Time_Event(ConnManClass *net);
+	int multi_packet_max, int my_sent, FrameSyncStruct *their);
+static void Generate_Real_Timing_Event(void);
+static void Generate_Network_Report_Event(ConnManClass *net);
 static int Process_Send_Period(ConnManClass *net);	//, int init);
 static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 	int multi_packet_max, int max_ahead, int my_sent);
@@ -292,16 +344,18 @@ static void Send_FrameSync(ConnManClass *net, int cmd_count);
 static RetcodeType Process_Receive_Packet(ConnManClass *net,
 	char *multi_packet_buf, int id, int packetlen, FrameSyncStruct *their, BasicTimerClass<SystemTimerClass> *timer);
 static int Can_Advance(ConnManClass *net, int max_ahead, FrameSyncStruct *their, int *frame_stall, int *count_stall);
+static Rect Stall_Marker_Rect(int connection, int offset, int width);
 static int Process_Reconnect_Dialog(CDTimerClass<SystemTimerClass> *timeout_timer,
 	FrameSyncStruct *their, int num_conn, int reconn, int fresh,
 	BasicTimerClass<SystemTimerClass> *timer);
 static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their);
 static void Stop_Game(bool=false);
-BOOL CALLBACK Reconnect_Dialog_Proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 static void Close_Reconnect_Dialog(void);
+static void Propose_Kick_Player(int id);
+static void Reconnect_Say(char const * text);
 void Kick_Player_Now(ConnManClass *net, int kickee, FrameSyncStruct * their, bool error);
-void Cast_Kick_Vote(int kicker, int kickee);
-void Multiplayer_Debug_Print(bool noframecheck);
+bool Cast_Kick_Vote(int kicker, int kickee);
+void Multiplayer_Debug_Print(void);
 
 //...........................................................................
 // Packet compression/decompression:
@@ -312,9 +366,6 @@ int Add_Uncompressed_Events(void *buf, int bufsize, int frame_delay, int size,
 	int cap);
 int Add_Compressed_Events(void *buf, int bufsize, int frame_delay, int size,
 	int cap,  int & processed);
-static int Breakup_Receive_Packet(void *buf, int bufsize );
-int Extract_Uncompressed_Events(void *buf, int bufsize);
-int Extract_Compressed_Events(void *buf, int bufsize);
 
 //...........................................................................
 // DoList management:
@@ -323,16 +374,15 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 	ConnManClass *net, CDTimerClass<FrameTimerClass> *skip_crc,
 //	ConnManClass *net, TCountDownTimerClass *skip_crc,
 	FrameSyncStruct *their);
+static void Execute_Queued_Event(EventClass & event, HousesType house, ConnManClass * net,
+	FrameSyncStruct * their);
 static void Clean_DoList(ConnManClass *net);
-static void Queue_Record(void);
-static void Queue_Playback(void);
 
 //...........................................................................
 // Debugging:
 //...........................................................................
 static void Compute_Game_CRC(void);
 void Add_CRC(unsigned int *crc, unsigned int val);
-static void Print_CRCs(EventClass *ev);
 static void Init_Queue_Mono(ConnManClass *net);
 static void Update_Queue_Mono(ConnManClass *net, int flow_index);
 static void Print_Framesync_Values(int curframe, unsigned int max_ahead,
@@ -429,24 +479,6 @@ bool Queue_Options(void)
 }		/* end of Queue_Options */
 
 
-/// <summary>
-/// Adds the page-user event to the outgoing queue.
-/// This routine is used to nudge the other player when the game is sitting around waiting
-/// on them. A player whose own game has already been decided has nothing to page about.
-/// </summary>
-/// <returns>bool; Was the event queued?</returns>
-bool Queue_PageUser(void)
-{
-	if (PlayerPtr->IsToWin || PlayerPtr->IsToLose || PlayerPtr->IsToDie) {
-		return(false);
-	}
-
-	OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PAGEUSER));
-	return(true);
-
-}		/* end of Queue_PageUser */
-
-
 /***************************************************************************
  * Queue_Exit -- Add the exit game event to the queue.                     *
  *                                                                         *
@@ -487,24 +519,22 @@ bool Queue_Exit(void)
  *=========================================================================*/
 void Queue_AI(void)
 {
-	if (Session.Play) {
-		Queue_Playback();
+	if (Frame >= 0 && Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP
+		&& Session.Is_Network_Game()) {
+		Session.Advance_Network_Timing(static_cast<unsigned int>(Frame));
 	}
 
-	else {
+	switch (Session.Type) {
 
-		switch (Session.Type) {
+		case GAME_SKIRMISH:
+		case GAME_NORMAL:
+			Queue_AI_Normal();
+			break;
 
-			case GAME_SKIRMISH:
-			case GAME_NORMAL:
-				Queue_AI_Normal();
-				break;
-
-			case GAME_IPX:
-			case GAME_INTERNET:
-				Queue_AI_Multiplayer();
-				break;
-		}
+		case GAME_IPX:
+		case GAME_INTERNET:
+			Queue_AI_Multiplayer();
+			break;
 	}
 }	/* end of Queue_AI */
 
@@ -514,6 +544,7 @@ void Queue_AI(void)
  *                                                                         *
  * This is the "normal" version of the queue management routine.  It does  *
  * the following:                                                          *
+ * - Computes the game's CRC and stores it in the CRC record               *
  * - Transfers items in the OutList to the DoList                          *
  * - Executes any commands in the DoList that are supposed to be done on   *
  *   this frame #                                                          *
@@ -534,26 +565,27 @@ void Queue_AI(void)
 static void Queue_AI_Normal(void)
 {
 	//------------------------------------------------------------------------
+	// Compute the Game's CRC. Only a network game sends or compares it.
+	//------------------------------------------------------------------------
+	Compute_Game_CRC();
+	CRC[Frame & (ARRAY_SIZE(CRC) - 1)] = GameCRC;
+
+	//------------------------------------------------------------------------
 	// Move events from the OutList (events generated by this player) into the
 	// DoList (the list of events to execute).
 	//------------------------------------------------------------------------
 	while (!OutList.empty()) {
 		OutList.front().IsExecuted = false;
+		Sync_Record_Event(OutList.front(), SYNC_EVENT_QUEUED);
 		DoList.push_back(OutList.front());
 		OutList.pop_front();
-	}
-
-	//------------------------------------------------------------------------
-	// Save the DoList to disk, if we're in "Record" mode
-	//------------------------------------------------------------------------
-	if (Session.Record) {
-		Queue_Record();
 	}
 
 	//------------------------------------------------------------------------
 	// Execute the DoList; if an error occurs, bail out.
 	//------------------------------------------------------------------------
 	if (!Execute_DoList(1, PlayerPtr->Class->House, NULL, NULL, NULL)) {
+		Launch::Scenario_Ended(Launch::ScenarioEnd::DESYNC);
 		GameActive = 0;
 		return;
 	}
@@ -663,6 +695,9 @@ static void Queue_AI_Multiplayer(void)
 {
 	if (Session.Type == GAME_SKIRMISH) return;
 
+	// Nothing of the running match is sent or executed once every machine has agreed to load.
+	if (SaveManager.Multiplayer_Load_Is_Pending()) return;
+
 	//........................................................................
 	// Enums:
 	//........................................................................
@@ -670,19 +705,16 @@ static void Queue_AI_Multiplayer(void)
 		int MIXFILE_RESEND_DELTA;	// ticks b/w resends
 		int FRAMESYNC_DLG_TIME;		// timeout waiting for mixfiles.
 		int FRAMESYNC_TIMEOUT;		// time until displaying reconnect dialog
-		int MIXFILE_TIMEOUT;		// timeout waiting for frame sync packet
 	} _timings[8] = {
-		{ 0, 0, 0, 0 },
-		{ 120, 900, 420, 3600 },
-		{ 120, 900, 420, 3600 },
-		{ 60, 900, 420, 2400 },
-		{ 15, 1200, 720, 7200 },
-		{ 0, 0, 0, 0 },
-		{ 0, 0, 0, 0 },
-		{ 0, 0, 0, 0 }
+		{ 0, 0, 0 },
+		{ 120, 900, 420 },
+		{ 120, 900, 420 },
+		{ 60, 900, 420 },
+		{ 60, 900, 420 },
+		{ 0, 0, 0 },
+		{ 0, 0, 0 },
+		{ 0, 0, 0 }
 	};
-
-	int timeout_factor = (Session.Type == GAME_INTERNET) ? 6 : 1;
 
 	//........................................................................
 	// Variables for sending, receiving & parsing packets:
@@ -722,12 +754,28 @@ static void Queue_AI_Multiplayer(void)
 	// Compute the Game's CRC
 	//------------------------------------------------------------------------
 	Compute_Game_CRC();
+
+	/*
+	**	A deliberate mismatch waits for the startup suppression to expire, or the checksum
+	**	it corrupts is never compared. The house number keeps two armed machines from
+	**	corrupting themselves identically, which would leave them in sync with each other.
+	*/
+	if (Session.ForceDesyncFrame >= 1 && Frame >= Session.ForceDesyncFrame
+		&& !Session.LoadGame && skip_crc == 0) {
+
+		Session.ForceDesyncFrame = -1;
+		GameCRC ^= 0x5A5A5A5Au + (unsigned int)(PlayerPtr != NULL ? PlayerPtr->HeapID : 0);
+		DebugString("Forcing a checksum mismatch on frame %d for out-of-sync testing\n", Frame);
+	}
+
 	CRC[Frame & (ARRAY_SIZE(CRC) - 1)] = GameCRC;
 
 	//------------------------------------------------------------------------
 	// If we've just started a game, or loaded a multiplayer game, we must
 	// wait for all other systems to signal ready.
 	//------------------------------------------------------------------------
+	std::uint32_t const network_timing_frame = Frame > 0
+		? static_cast<std::uint32_t>(Frame) - Session.NetworkTimingPolicy.Cadence_Origin() : 0;
 	if (Frame==0 || Session.LoadGame) {
 		//.....................................................................
 		// Initialize static locals
@@ -739,6 +787,8 @@ static void Queue_AI_Multiplayer(void)
 		}
 		skip_crc = Frame + ARRAY_SIZE(CRC);
 		SentCommandCount = 0;
+		LastExecutedFrame = Frame - 1;
+		LastRoundTripProbeFrame = Frame - ROUND_TRIP_PROBE_FRAMES;
 		for (i = 0; i < ARRAY_SIZE(CRC); i++)
 			CRC[i] = 0;
 
@@ -767,9 +817,15 @@ static void Queue_AI_Multiplayer(void)
 		// Wait for the other guys
 		//.....................................................................
 		rc = Wait_For_Players (1, net, _timings[Session.Type].MIXFILE_RESEND_DELTA, _timings[Session.Type].FRAMESYNC_DLG_TIME,
-			_timings[Session.Type].MIXFILE_TIMEOUT, multi_packet_buf, SentCommandCount, TheirFrameSync);
+			Session.ReconnectTimeout, multi_packet_buf, multi_packet_max,
+			SentCommandCount, TheirFrameSync);
+
+		if (rc == RC_LOAD_PENDING) {
+			return;
+		}
 
 		if (rc != RC_NORMAL) {
+			Launch::Scenario_Ended(Wait_Failure_End(rc));
 			if (Session.Type == GAME_INTERNET){
 				Register_Game_End_Time();
 			}
@@ -788,6 +844,7 @@ static void Queue_AI_Multiplayer(void)
 			Stop_Game(!is_error);
 			return;
 		}
+		Launch::Scenario_Joined();
 
 		//.....................................................................
 		// Re-initialize frame numbers (in case somebody signed off while I was
@@ -823,36 +880,14 @@ static void Queue_AI_Multiplayer(void)
 
 	} 	// end of Frame 0 wait
 
-	//------------------------------------------------------------------------
-	// Adjust connection timing parameters every 128 frames.
-	//------------------------------------------------------------------------
-
-	else if ( (Frame & 0x007f) == 0) {
-		//
-		// If we're using the new spiffy protocol, do proper timing handling.
-		// If we're the net "master", compute our desired frame rate & new
-		// 'MaxAhead' value.
-		//
-		//if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-
-			//
-			// All systems will transmit their required process time.
-			//
-			Generate_Process_Time_Event(net);
-
-		//} else {
-		// 	//
-		// 	// For the older protocols, do the old broken timing handling.
-		// 	//
-		// 	Generate_Timing_Event(net, SentCommandCount);
-		// }
+	else if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && Frame > 0 && NetTiming::Report_Is_Due(network_timing_frame)) {
+		Generate_Network_Report_Event(net);
 	}
 
-	//
-	// The game "host" will transmit timing adjustment events.
-	//
-	if (Session.Am_I_Master() && (Session.PrecalcMaxAhead != 0 || Session.PrecalcDesiredFrameRate != 0 || !(char)Frame)) {
-		Generate_Real_Timing_Event(net, SentCommandCount);
+	int const timing_master = Session.Master_Player_ID();
+	if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && PlayerPtr != NULL && PlayerPtr->HeapID == timing_master
+		&& Frame > 0 && NetTiming::Evaluation_Is_Due(network_timing_frame)) {
+		Generate_Real_Timing_Event();
 	}
 
 	//------------------------------------------------------------------------
@@ -889,11 +924,16 @@ static void Queue_AI_Multiplayer(void)
 	rc = Wait_For_Players (0, net,
 	TIMER_SECOND, /// (Session.MaxAhead << 3),
 	std::max((int) net->Response_Time() * 3, _timings[Session.Type].FRAMESYNC_TIMEOUT ),
-	_timings[Session.Type].MIXFILE_TIMEOUT,
-	multi_packet_buf, SentCommandCount, TheirFrameSync);
+	Session.ReconnectTimeout,
+	multi_packet_buf, multi_packet_max, SentCommandCount, TheirFrameSync);
+
+	if (rc == RC_LOAD_PENDING) {
+		return;
+	}
 
 	if (rc != RC_NORMAL) {
 		DebugString("Wait_For_Players returned %d\n", rc);
+		Launch::Scenario_Ended(Wait_Failure_End(rc));
 		if (Session.Type == GAME_INTERNET) {
 			Register_Game_End_Time();
 		}
@@ -914,17 +954,11 @@ static void Queue_AI_Multiplayer(void)
 	}
 
 	//------------------------------------------------------------------------
-	// Save the DoList to disk, if we're in "Record" mode
-	//------------------------------------------------------------------------
-	if (Session.Record) {
-		Queue_Record();
-	}
-
-	//------------------------------------------------------------------------
 	// Execute the DoList; if an error occurs, bail out.
 	//------------------------------------------------------------------------
 	if (!Execute_DoList(Session.MaxPlayers, HOUSE_FIRST, net, &skip_crc, TheirFrameSync)) {
 		DebugString("Failure executing DoList\n");
+		Launch::Scenario_Ended(Launch::ScenarioEnd::DESYNC);
 		if (Session.Type == GAME_INTERNET){
 			Register_Game_End_Time();
 		}
@@ -965,8 +999,6 @@ void Wait_For_End_Of_Queue(void)
 		FRAMESYNC_DLG_TIME = (3*TIMER_SECOND),       // time until displaying reconnect dialog
 		FRAMESYNC_TIMEOUT = (15*TIMER_SECOND),       // timeout waiting for frame sync packet
 	};
-
-	int timeout_factor = (Session.Type == GAME_INTERNET) ? 6 : 1;
 
 	//........................................................................
 	// Variables for sending, receiving & parsing packets:
@@ -1059,7 +1091,7 @@ void Wait_For_End_Of_Queue(void)
 		message_limit = MAX_EVENTS;
 
 		while ( (messages_this_loop++ < message_limit) &&
-			net->Get_Private_Message (multi_packet_buf, &packetlen, &id) ) {
+			net->Get_Private_Message (multi_packet_buf, multi_packet_max, &packetlen, &id) ) {
 
 			Keyboard->Check();
 
@@ -1153,9 +1185,12 @@ void Wait_For_End_Of_Queue(void)
  *   11/21/1995 BRR : Created.                                             *
  *=========================================================================*/
 static int SyncWaitElapsed;		/// how long Wait_For_Players has been waiting
+
+static UIReconnectBoxClass ReconnectBox;
+static std::vector<std::string> ReconnectLines;
 static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	int resend_delta, int dialog_time, int timeout, char *multi_packet_buf,
-	int my_sent, FrameSyncStruct *their)
+	int multi_packet_max, int my_sent, FrameSyncStruct *their)
 {
 	//........................................................................
 	// Variables for sending, receiving & parsing packets:
@@ -1178,6 +1213,9 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	 */
 	bool stall_drawn = false;			/// true = the current stall has been recorded
 	int loop_count;						/// # of times through the wait loop
+	NetTiming::Milliseconds const wait_start = NetTiming::Default_Clock().Now();
+	NetTiming::Milliseconds wait_stamp = wait_start;
+	std::array<NetTiming::Milliseconds, NetTiming::MAX_TIMING_PLAYERS> waited_on = {};
 
 	//........................................................................
 	// Timing variables
@@ -1211,6 +1249,14 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 
 	while (1) {
 		Keyboard->Check();
+
+		// A load every machine agreed on ends the wait; the main loop performs it.
+		if (SaveManager.Multiplayer_Load_Is_Pending()) {
+			if (reconnect_dlg) {
+				Close_Reconnect_Dialog();
+			}
+			return(RC_LOAD_PENDING);
+		}
 
 		Update_Queue_Mono (net, 2);
 
@@ -1264,17 +1310,23 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 			 * ..................................................................
 			 */
 			for (int i = 0; i < Session.Players.Count(); i++) {
-				int votes = Session.KickVoteCount[Session.Players[i]->Player.ID];
+				int const player_id = Session.Players[i]->Player.ID;
+				if (player_id < 0 || player_id >= MAX_PLAYERS) {
+					continue;
+				}
+
+				int votes = Session.KickVoteCount[player_id];
 				if (votes >= Session.Players.Count() - 1) {
 					DebugString("Kicking player %s from the game due to %d votes\n", Session.Players[i]->Name, votes);
 					if (i == 0) {
 						DebugString("Outvoted player is me!\n");
+						Launch::Scenario_Ended(Launch::ScenarioEnd::CONNECTION_LOST);
 						if (reconnect_dlg) {
 							Close_Reconnect_Dialog();
 						}
 						return(RC_CANCEL);
 					}
-					Kick_Player_Now(net, net->Connection_Index(Session.Players[i]->Player.ID), their, true);
+					Kick_Player_Now(net, net->Connection_Index(player_id), their, true);
 				}
 			}
 
@@ -1329,7 +1381,7 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 		message_limit = MAX_EVENTS;
 
 		while ( (messages_this_loop++ < message_limit) &&
-			net->Get_Private_Message (multi_packet_buf, &packetlen, &id) ) {
+			net->Get_Private_Message (multi_packet_buf, multi_packet_max, &packetlen, &id) ) {
 
 			Keyboard->Check();
 
@@ -1398,6 +1450,22 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 				break;
 			}
 
+			NetTiming::Milliseconds const now = NetTiming::Default_Clock().Now();
+			NetTiming::Milliseconds const waited = NetTiming::Elapsed_Milliseconds(wait_stamp, now);
+			wait_stamp = now;
+			if (frame_stall != -1) {
+				unsigned int const id = static_cast<unsigned int>(net->Connection_ID(frame_stall));
+				if (id < waited_on.size()) {
+					waited_on[id] += waited;
+				}
+			}
+			if (count_stall != -1 && count_stall != frame_stall) {
+				unsigned int const id = static_cast<unsigned int>(net->Connection_ID(count_stall));
+				if (id < waited_on.size()) {
+					waited_on[id] += waited;
+				}
+			}
+
 			/*
 			 * ..................................................................
 			 * Record (and optionally display) who's stalling the game.
@@ -1405,20 +1473,20 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 			 */
 			int show_stall = 1;
 			if (Session.ShowInternetDebug && loop_count > 0 && (!stall_drawn || frame_stall != -1 || count_stall != -1)) {
-				Multiplayer_Debug_Print(true);
+				Multiplayer_Debug_Print();
 			} else if (stall_drawn) {
 				show_stall = 0;
 			}
 			if (show_stall) {
 				if (frame_stall != -1) {
 					if (Session.ShowInternetDebug) {
-						VisibleSurface->Fill_Rect(Rect(frame_stall + 100, 475, 35, 3), DSurface::Build_Hicolor_Pixel(255, 255, 40));
+						VisibleSurface->Fill_Rect(Stall_Marker_Rect(frame_stall, 0, 35), DSurface::Build_Hicolor_Pixel(255, 255, 40));
 					}
 					Session.ConnectionStats[frame_stall].FrameSyncStalls++;
 				}
 				if (count_stall != -1) {
 					if (Session.ShowInternetDebug) {
-						VisibleSurface->Fill_Rect(Rect(count_stall + 140, 475, 40, 3), DSurface::Build_Hicolor_Pixel(255, 40, 40));
+						VisibleSurface->Fill_Rect(Stall_Marker_Rect(count_stall, 40, 40), DSurface::Build_Hicolor_Pixel(255, 40, 40));
 					}
 					Session.ConnectionStats[count_stall].CommandCountStalls++;
 				}
@@ -1436,26 +1504,39 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 		//---------------------------------------------------------------------
 		Call_Back();
 		if (!first_time && SpecialDialog == SDLG_NONE && reconnect_dlg==0) {
+			UI_Diplomacy_Update();
+			UIShell.Tick();
 			Map.Input(input, x, y);
 			if (input)
 				Keyboard_Process(input);
 			TacticalMap->AI();
 			Map.Render();
+		} else if (!first_time) {
+			UI_Serve_Screen();
 		}
 
 		loop_count++;
 
 	}	/* end of while */
 
-	if (reconnect_dlg) {
-		Close_Reconnect_Dialog();
-		if (net->Num_Connections() > 0) {
-			g_PingsSent = 0;
-			g_PingsReceived = 0;
+	if (!first_time && (int)timer > Session.WorstStallTicks) {
+		Session.WorstStallTicks = (int)timer;
+	}
+
+	// Short waits are the ordinary pacing between machines; only a hold-up long enough to notice
+	// counts against the players it waited on.
+	NetTiming::Milliseconds const wait_end = NetTiming::Default_Clock().Now();
+	if (!first_time && NetTiming::Milliseconds_Have_Elapsed(wait_start, wait_end, WAITED_ON_MINIMUM)) {
+		for (unsigned int id = 0; id < waited_on.size(); id++) {
+			Session.WaitedOn.Add(id, waited_on[id], wait_end);
 		}
 	}
+	if (reconnect_dlg) {
+		Close_Reconnect_Dialog();
+	}
 	if (stall_drawn && Session.ShowInternetDebug) {
-		Rect rect(100, 475, 540, 4);
+		Rect rect = Stall_Marker_Rect(0, 0, VisibleSurface->Get_Width() - 100);
+		rect.Height = 4;
 		VisibleSurface->Fill_Rect(rect, 0);
 	}
 	return(RC_NORMAL);
@@ -1463,322 +1544,83 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 }	// end of Wait_For_Players
 
 
-/***************************************************************************
- * Generate_Timing_Event -- computes & queues a RESPONSE_TIME event        *
- *                                                                         *
- * This routine adjusts the connection timing on the local system; it also *
- * optionally generates a RESPONSE_TIME event, to tell all systems to      *
- * dynamically adjust the current MaxAhead value.  This allows both the    *
- * MaxAhead & the connection retry logic to have dynamic timing, to adjust *
- * to varying line conditions.                                             *
- *                                                                         *
- * INPUT:                                                                  *
- *      net         ptr to connection manager                              *
- *      my_sent      # commands I've sent out so far                       *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none.                                                              *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   11/21/1995 BRR : Created.                                             *
- *=========================================================================*/
-static void Generate_Timing_Event(ConnManClass *net, int my_sent)
+/// <summary>
+/// Places a stall marker along the bottom edge of the -MPDEBUG strip, under the column that
+/// Multiplayer_Debug_Print gives the connection being waited on.
+/// </summary>
+static Rect Stall_Marker_Rect(int connection, int offset, int width)
 {
-	unsigned int resp_time;			// connection response time, in ticks
-	EventClass ev;
-
-	//------------------------------------------------------------------------
-	// Measure the current connection response time.  This time will be in
-	// 60ths of a second, and represents full round-trip time of a packet.
-	// To convert to one-way packet time, divide by 2; to convert to game
-	// frames, divide again by 4, assuming a game rate of 15 fps.
-	//------------------------------------------------------------------------
-	resp_time = net->Response_Time();
-
-	//------------------------------------------------------------------------
-	//	Adjust my connection retry timing; only do this if I've sent out more
-	// than 5 commands, so I know I have a measure of the response time.
-	//------------------------------------------------------------------------
-	if (my_sent > 5) {
-
-		net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, (resp_time * 4) + TIMER_SECOND / 4);
-
-		//.....................................................................
-		// If I'm the network "master", I'm also responsible for updating the
-		// MaxAhead value on all systems, so do that here too.
-		//.....................................................................
-		if (Session.Am_I_Master()) {
-			ev.Type = EventClass::RESPONSE_TIME;
-			//..................................................................
-			// For multi-frame compressed events, the MaxAhead must be an even
-			// multiple of the FrameSendRate.
-			//..................................................................
-			if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-				ev.Data.FrameInfo.Delay = std::max( ((((resp_time / 8) +
-					(Session.FrameSendRate - 1)) / Session.FrameSendRate) *
-					Session.FrameSendRate), (Session.FrameSendRate * 2) );
-			}
-			//..................................................................
-			// For sending packets every frame, just use the 1-way connection
-			// response time.
-			//..................................................................
-			else {
-				if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
-					ev.Data.FrameInfo.Delay = std::max<unsigned int>( (resp_time / 8),
-						 NETWORK_MIN_MAX_AHEAD );
-				}
-			}
-			OutList.push_back(ev);
-		}
-	}
-
-}	// end of Generate_Timing_Event
-
-
-/***************************************************************************
- * Generate_Real_Timing_Event -- Generates a TIMING event                  *
- *                                                                         *
- * INPUT:                                                                  *
- *      net         ptr to connection manager                              *
- *      my_sent      # commands I've sent out so far                       *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none.                                                              *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   07/02/1996 BRR : Created.                                             *
- *=========================================================================*/
-static void Generate_Real_Timing_Event(ConnManClass *net, int my_sent)
-{
-	unsigned int resp_time;			// connection response time, in ticks
-	EventClass ev;
-	int highest_ticks;
-	int i;
-	int specified_frame_rate;
-	int maxahead;
-	unsigned char frame_send_rate;
-
-	if (Session.PrecalcMaxAhead != 0 || Session.PrecalcDesiredFrameRate != 0) {
-		DebugString("Sending precalculated network timings on frame %d\n", Frame);
-
-		ev.Type = EventClass::TIMING;
-		ev.Data.Timing.DesiredFrameRate = Session.PrecalcDesiredFrameRate;
-		ev.Data.Timing.MaxAhead = Session.PrecalcMaxAhead;
-		ev.Data.Timing.FrameSendRate = Session.PrecalcDesiredFrameRate > 30u ? 10 : 5;
-
-		OutList.push_back(ev);
-
-		Session.PrecalcMaxAhead = 0;
-		Session.PrecalcDesiredFrameRate = 0;
-
-		return;
-	}
-
-
-	//
-	// If we haven't sent out at least 5 guaranteed-delivery packets, don't
-	// bother trying to measure our connection response time; just return.
-	//
-	if (my_sent < 5) {
-		return;
-	}
-
-	//
-	// Find the highest processing time we have stored
-	//
-	highest_ticks = 0;
-	for (i = 0; i < Session.Players.Count(); i++) {
-
-		//
-		// If we haven't heard from all systems yet, bail out.
-		//
-		if (Session.Players[i]->Player.ProcessTime == -1) {
-			return;
-		}
-		if (Session.Players[i]->Player.ProcessTime > highest_ticks) {
-			highest_ticks = Session.Players[i]->Player.ProcessTime;
-		}
-	}
-
-	//
-	// Compute our "desired" frame rate as the lower of:
-	// - What the user has dialed into the options screen
-	// - What we're really able to run at
-	//
-	if (highest_ticks == 0) {
-		Session.DesiredFrameRate = 60;
-	} else {
-		Session.DesiredFrameRate = std::max(1, 1000 / highest_ticks);
-	}
-
-	switch (Options.GameSpeed) {
-		case 0:
-			specified_frame_rate = 60;
-			break;
-		case 1:
-			specified_frame_rate = 45;
-			break;
-		default:
-			specified_frame_rate = 60 / Options.GameSpeed;
-			break;
-	}
-
-	Session.DesiredFrameRate = std::min(Session.DesiredFrameRate, specified_frame_rate);
-
-	//
-	// Measure the current connection response time.  This time will be in
-	// 60ths of a second, and represents full round-trip time of a packet.
-	// To convert to one-way packet time, divide by 2; to convert to game
-	// frames, ....uh....
-	//
-	resp_time = net->Response_Time();
-	frame_send_rate = Session.FrameSendRate;
-	if (Session.Type == GAME_INTERNET) {
-		frame_send_rate = Session.DesiredFrameRate > 30 ? 10 : 5;
-	}
-
-	int fudge = 0;
-	if (resp_time != 0) {
-		switch (Session.LatencyFudge) {
-			case 0:
-				DebugString("Response time = %d\n", resp_time);
-				break;
-			case 1:
-				resp_time += resp_time >> 1;
-				fudge = 10;
-				DebugString("Response time = %d\n", resp_time);
-				break;
-			case 2:
-				resp_time *= 2;
-				fudge = 20;
-				DebugString("Response time = %d\n", resp_time);
-				break;
-			case 3:
-				resp_time *= 3;
-				fudge = 30;
-				DebugString("Response time = %d\n", resp_time);
-				break;
-		}
-	}
-
-	//
-	// Compute our new 'MaxAhead' value, based upon the response time of our
-	// connection and our desired frame rate.
-	// 'MaxAhead' in frames is:
-	//
-	// (resp_time / 2 ticks) * (1 sec/60 ticks) * (n Frames / sec)
-	//
-	// resp_time is divided by 2 because, as reported, it represents a round-
-	// trip, and we only want to use a one-way trip.
-	//
-	maxahead = frame_send_rate + (resp_time * Session.DesiredFrameRate) / (2 * TIMER_SECOND);
-
-	//
-	// Now, we have to round 'maxahead' so it's an even multiple of our
-	// send rate.  It also must be at least thrice the FrameSendRate.
-	// (Isn't "thrice" a cool word?)
-	//
-	maxahead = ((maxahead + fudge - 1) / frame_send_rate) * frame_send_rate;
-	maxahead = std::max(maxahead, (int)frame_send_rate * 3);
-	maxahead = std::min(maxahead, frame_send_rate * ((frame_send_rate + 249) / frame_send_rate));
-
-	ev.Type = EventClass::TIMING;
-	ev.Data.Timing.DesiredFrameRate = Session.DesiredFrameRate;
-	ev.Data.Timing.MaxAhead = maxahead + (Scen->Special.IsFogOfWar ? 10 : 0);
-	ev.Data.Timing.FrameSendRate = frame_send_rate;
-
-	OutList.push_back(ev);
-
-	//
-	// Adjust my connection retry timing.  These values set the retry timeout
-	// to just over one round-trip time, the 'maxretries' to -1, and the
-	// connection timeout to allow for about 4 retries.
-	//
-	if (Session.Players.Count() == 1 && resp_time == 0) {
-		resp_time = TIMER_SECOND / 2;
-	}
-	net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, std::max<unsigned>(2 * TIMER_SECOND, (resp_time*8) + TIMER_SECOND / 4), false);
+	return(Rect((connection + 1) * 100 + offset, VisibleSurface->Get_Height() - 5, width, 3));
 }
 
 
-/***************************************************************************
- * Generate_Process_Time_Event -- Generates a PROCESS_TIME event           *
- *                                                                         *
- * INPUT:                                                                  *
- *      net         ptr to connection manager                              *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none.                                                              *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   07/02/1996 BRR : Created.                                             *
- *=========================================================================*/
-static void Generate_Process_Time_Event(ConnManClass *net)
+/// <summary>Queues timing selected from the synchronized report census.</summary>
+static void Generate_Real_Timing_Event(void)
 {
-	EventClass ev;
-	int avgticks;
-	unsigned int resp_time;			// connection response time, in ticks
-
-	//
-	// Measure the current connection response time.  This time will be in
-	// 60ths of a second, and represents full round-trip time of a packet.
-	// To convert to one-way packet time, divide by 2; to convert to game
-	// frames, ....uh....
-	//
-	resp_time = net->Response_Time();
-
-	//
-	// Adjust my connection retry timing.  These values set the retry timeout
-	// to just over one round-trip time, the 'maxretries' to -1, and the
-	// connection timeout to allow for about 4 retries.
-	//
-	switch (Session.LatencyFudge) {
-		case 0:
-			DebugString("Response time = %d\n", resp_time);
-			break;
-		case 1:
-			resp_time += resp_time >> 1;
-			DebugString("Response time = %d\n", resp_time);
-			break;
-		case 2:
-			resp_time *= 2;
-			DebugString("Response time = %d\n", resp_time);
-			break;
-		case 3:
-			resp_time *= 3;
-			DebugString("Response time = %d\n", resp_time);
-			break;
-	}
-	net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, std::max<unsigned>(2 * TIMER_SECOND, (resp_time * 8) + TIMER_SECOND / 4), false);
-
-	if (IsMono) {
-		MonoClass::Enable();
-		Mono_Set_Cursor(0,23);
-		Mono_Printf("Processing Ticks:%03d Frames:%03d\n", Session.ProcessTicks,Session.ProcessFrames);
-		MonoClass::Disable();
+	if (Frame < 0) {
+		return;
 	}
 
-	avgticks = Session.ProcessTicks / Session.ProcessFrames;
+	unsigned int const frame = static_cast<unsigned int>(Frame);
+	int const master_id = Session.Master_Player_ID();
+	if (PlayerPtr == NULL || PlayerPtr->HeapID != master_id) {
+		return;
+	}
+	Session.Prepare_Network_Timing_Master(master_id, frame);
 
-	ev.Type = EventClass::PROCESS_TIME;
-	ev.Data.ProcessTime.AverageTicks = avgticks;
-	OutList.push_back(ev);
+	NetTiming::TimingCensus const census = Session.Network_Timing_Census(frame);
+	unsigned int const desired_frame_rate = NetTiming::Select_Desired_Frame_Rate(census,
+		static_cast<unsigned int>(std::clamp(Session.DesiredFrameRate, 1, 60)), NetTiming::Game_Speed_Frame_Rate(Session.Options.GameSpeed));
+	NetTiming::TimingEvaluation const evaluation = Session.Evaluate_Network_Timing(census, desired_frame_rate, frame);
+	if (evaluation.Evaluated) {
+		DebugString("Network timing evaluation at frame %u: %u of %u reports fresh, worst process %u ms, RTT %u ms%s, wait %u ms, %u fps -> %s %u/%u\n",
+			frame, census.FreshProcessReports, census.ActivePlayers, (unsigned int)census.WorstProcessMilliseconds, (unsigned int)census.WorstRoundTrip,
+			census.RequiresConservativeTiming ? " (never measured)" : census.RoundTripComplete ? "" : " (incomplete)",
+			(unsigned int)census.WorstStallMilliseconds, desired_frame_rate, evaluation.Changed ? "change to" : "keep",
+			evaluation.Settings.FrameSendRate, evaluation.Settings.MaxAhead);
+	}
+	// Comparing against the staged target avoids resending a change that has not activated yet.
+	if (!evaluation.Evaluated || (evaluation.Settings == Session.Network_Timing_Target()
+		&& desired_frame_rate == static_cast<unsigned int>(Session.DesiredFrameRate))) {
+		return;
+	}
+
+	EventClass event;
+	memset(&event, 0, sizeof(event));
+	event.Type = EventClass::TIMING;
+	event.Data.Timing.DesiredFrameRate = desired_frame_rate;
+	event.Data.Timing.MaxAhead = evaluation.Settings.MaxAhead;
+	event.Data.Timing.FrameSendRate = evaluation.Settings.FrameSendRate;
+	OutList.push_back(event);
+}
+
+
+/// <summary>Queues the local process-time, waiting-time and worst-RTT report.</summary>
+static void Generate_Network_Report_Event(ConnManClass *net)
+{
+	if (Session.ProcessFrames <= 0) {
+		return;
+	}
+
+	int const average_process_milliseconds = std::clamp(Session.ProcessTicks / Session.ProcessFrames, 0,
+		static_cast<int>(NetTiming::MAXIMUM_PROCESS_MILLISECONDS));
+	std::optional<NetTiming::Milliseconds> const worst_round_trip = net->Worst_Local_Round_Trip_MS();
+
+	EventClass event;
+	memset(&event, 0, sizeof(event));
+	event.Type = EventClass::NETWORK_REPORT;
+	event.Data.NetworkReport.AverageProcessMilliseconds = static_cast<std::uint16_t>(average_process_milliseconds);
+	event.Data.NetworkReport.WorstRoundTripMilliseconds = !worst_round_trip || *worst_round_trip >= EventClass::NETWORK_RTT_UNAVAILABLE
+		? EventClass::NETWORK_RTT_UNAVAILABLE : static_cast<std::uint16_t>(*worst_round_trip);
+	// Evaluations run every other report, so each report covers the last two intervals.
+	int const worst_stall_ticks = std::max(Session.WorstStallTicks, Session.PreviousWorstStallTicks);
+	event.Data.NetworkReport.StallMilliseconds = static_cast<std::uint16_t>(std::clamp(worst_stall_ticks * 1000 / TIMER_SECOND, 0, 65535));
+	OutList.push_back(event);
 
 	Session.ProcessTicks = 0;
 	Session.ProcessFrames = 0;
-
-	if (Session.Type == GAME_INTERNET && (Frame & 0x3FF) == 0) {
-		net->Reset_Response_Time(false);
-	}
+	Session.PreviousWorstStallTicks = Session.WorstStallTicks;
+	Session.WorstStallTicks = 0;
 }
 
 
@@ -1882,6 +1724,10 @@ static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 		else {
 			ack_req = 1;
 		}
+		if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && Session.NumPlayers > 1
+			&& Frame - LastRoundTripProbeFrame >= ROUND_TRIP_PROBE_FRAMES && !net->Worst_Local_Round_Trip_MS()) {
+			ack_req = 1;
+		}
 
 		//.....................................................................
 		// Build & send out our message
@@ -1893,6 +1739,9 @@ static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 		num += processed;
 		if (processed) {
 			ack_req = 1;
+		}
+		if (ack_req) {
+			LastRoundTripProbeFrame = Frame;
 		}
 
 		net->Send_Private_Message (multi_packet_buf, packetlen, ack_req);
@@ -2012,26 +1861,40 @@ static void Send_FrameSync(ConnManClass *net, int cmd_count)
 static RetcodeType Process_Receive_Packet(ConnManClass *net,
 	char *multi_packet_buf, int id, int packetlen, FrameSyncStruct *their, BasicTimerClass<SystemTimerClass> *timer)
 {
-	EventClass *event;
-	int index;
 	RetcodeType retcode = RC_NORMAL;
-	int i;
-	int frame;
+	NetPacket::Encoding const encoding = Session.CommProtocol == COMM_PROTOCOL_SINGLE_NO_COMP
+		? NetPacket::Encoding::UNCOMPRESSED : NetPacket::Encoding::COMPRESSED;
+	std::span<std::byte const> const packet(
+		reinterpret_cast<std::byte const *>(multi_packet_buf),
+		packetlen > 0 ? static_cast<std::size_t>(packetlen) : 0);
+	NetPacket::DecodeResult decoded = NetPacket::Decode_Event_Packet(packet, encoding, id);
+	if (!decoded.Succeeded() || !decoded.HasEnvelope) {
+		Record_Network_Packet_Drop(decoded.Succeeded()
+			? NetPacket::DecodeError::INVALID_PREFIX : decoded.Failure.Code);
+		return(RC_NORMAL);
+	}
 
-	//------------------------------------------------------------------------
-	// Get an event ptr to the incoming message
-	//------------------------------------------------------------------------
-	event = (EventClass *)multi_packet_buf;
+	EventClass const & event = decoded.Envelope;
+	std::optional<std::int64_t> const reported_frame =
+		NetPacket::Compute_Reported_Frame(event.Frame, event.Data.FrameInfo.Delay, Frame, MAXIMUM_REPORTED_FRAME_LEAD);
+	if (!reported_frame) {
+		Record_Network_Packet_Drop(NetPacket::DecodeError::INVALID_FRAME_ARITHMETIC);
+		return(RC_NORMAL);
+	}
 
 	//------------------------------------------------------------------------
 	// Get the index of the sender
 	//------------------------------------------------------------------------
-	index = net->Connection_Index(id);
+	int const index = net->Connection_Index(id);
+	if (index < 0 || index >= net->Num_Connections()) {
+		Record_Network_Packet_Drop(NetPacket::DecodeError::INVALID_CONNECTION);
+		return(RC_NORMAL);
+	}
 
 	//------------------------------------------------------------------------
 	//	Compute the other player's frame # (at the time this packet was sent)
 	//------------------------------------------------------------------------
-	frame = (event->Frame - event->Data.FrameInfo.Delay);
+	int const frame = static_cast<int>(*reported_frame);
 	if (their[index].frame < frame) {
 
 		//.....................................................................
@@ -2047,9 +1910,10 @@ static RetcodeType Process_Receive_Packet(ConnManClass *net,
 		if (Session.Type != GAME_INTERNET) {
 			Session.PlayerLatency[index] = 0;
 		} else {
+			// The response time is counted in system timer ticks and the frame rate over a second.
 			unsigned int f = Ipx.Avg_Response_Time(index) / 2;
 			f *= LastFramesPerSecond;
-			Session.PlayerLatency[index] = (Frame - (f / TIMER_SECOND)) - frame;
+			Session.PlayerLatency[index] = (Frame - (f * TIMER_TICK_MILLISECONDS / 1000)) - frame;
 		}
 	}
 
@@ -2057,29 +1921,31 @@ static RetcodeType Process_Receive_Packet(ConnManClass *net,
 	// Extract the other player's CommandCount.  This count will include
 	// the commands in this packet, if there are any.
 	//------------------------------------------------------------------------
-	if (event->Data.FrameInfo.CommandCount > their[index].sent) {
+	if (event.Data.FrameInfo.CommandCount > their[index].sent) {
 
-		if ( abs((int)(their[index].sent - event->Data.FrameInfo.CommandCount)) > 500) {
+		unsigned int const command_count_delta = static_cast<unsigned int>(event.Data.FrameInfo.CommandCount) - their[index].sent;
+		if (command_count_delta > 500) {
 			FILE *fp;
 			fp = fopen("badcount.txt","wt");
 			if (fp) {
-				fprintf(fp,"Event Type:%s\n",EventClass::EventNames[event->Type]);
+				fprintf(fp,"Event Type:%s\n",EventClass::EventNames[event.Type]);
 				fprintf(fp,"Frame:%d  ID:%d  IsExec:%d\n",
-					event->Frame,
-					event->ID,
-					event->IsExecuted);
-				if (event->Type != EventClass::FRAMEINFO) {
+					event.Frame,
+					event.ID,
+					event.IsExecuted);
+				if (event.Type != EventClass::FRAMEINFO) {
 					fprintf(fp,"!!!!!!!!! bad bug, bad bug !!!!!!!!!\n");//fprintf(fp,"Wrong Event Type!\n");
 				} else {
 					fprintf(fp,"CRC:%x  CommandCount:%d  Delay:%d\n",
-						event->Data.FrameInfo.CRC,
-						event->Data.FrameInfo.CommandCount,
-						event->Data.FrameInfo.Delay);
+						event.Data.FrameInfo.CRC,
+						event.Data.FrameInfo.CommandCount,
+						event.Data.FrameInfo.Delay);
 				}
+				fclose(fp);
 			}
 		}
 
-		their[index].sent = event->Data.FrameInfo.CommandCount;
+		their[index].sent = event.Data.FrameInfo.CommandCount;
 	}
 
 	//------------------------------------------------------------------------
@@ -2088,28 +1954,34 @@ static RetcodeType Process_Receive_Packet(ConnManClass *net,
 	// - Increment our commands-received counter by the number of non-
 	//   FRAMEINFO packets received
 	//------------------------------------------------------------------------
-	if (event->Type != EventClass::FRAMESYNC) {
-		//.....................................................................
-		// Break up the packet into its component events.
-		//.....................................................................
-		i = Breakup_Receive_Packet( multi_packet_buf, packetlen);
-		//.....................................................................
-		// Compute the actual # commands in the packet by subtracting off the
-		// FRAMEINFO event
-		//.....................................................................
-		if ( (event->Type==EventClass::FRAMEINFO) && (i > 0)) {
-			i--;
+	if (event.Type != EventClass::FRAMESYNC) {
+		for (NetPacket::DecodedEvent const & source : decoded.Events) {
+			EventClass queued = source.Event;
+			if (queued.Type == EventClass::ADDPLAYER) {
+				queued.Data.Variable.Pointer = NULL;
+				if (!source.AddPlayerData.empty()) {
+					queued.Data.Variable.Pointer = new char[source.AddPlayerData.size()];
+					memcpy(queued.Data.Variable.Pointer, source.AddPlayerData.data(),
+						source.AddPlayerData.size());
+				}
+			}
+			DoList.push_back(queued);
 		}
 
-		their[index].recv += (i & 0xFFFF); /// This mask should not be necessary.
+		std::size_t const commands = decoded.Events.empty() ? 0 : decoded.Events.size() - 1;
+		their[index].recv += static_cast<unsigned short>(commands);
 	}
 
 	//------------------------------------------------------------------------
 	// If the event was a FRAMESYNC packet, there will be no commands to add,
 	// but we must check the ScenarioCRC value.
 	//------------------------------------------------------------------------
-	else if (event->Type == EventClass::FRAMESYNC) {
-		if (event->Data.FrameInfo.CRC != ScenarioCRC) {
+	else if (event.Type == EventClass::FRAMESYNC) {
+		if (event.Data.FrameInfo.CRC != ScenarioCRC) {
+			DebugString("Start check failed at frame %d: connection %d sent %08x, this machine has %08x\n",
+				Frame, id, event.Data.FrameInfo.CRC, ScenarioCRC);
+			StateHash::Log_Start();
+			StateHash::Log_Rows();
 			return(RC_SCENARIO_MISMATCH);
 		}
 		their[index].timing = *timer;
@@ -2216,6 +2088,49 @@ static int Can_Advance(ConnManClass *net, int max_ahead, FrameSyncStruct *their,
 }	// end of Can_Advance
 
 
+static void Reconnect_Say(char const * text)
+{
+	if (text == NULL) {
+		return;
+	}
+
+	ReconnectLines.push_back(text);
+	if (ReconnectLines.size() > 200) {
+		ReconnectLines.erase(ReconnectLines.begin());
+	}
+}
+
+
+static UIReconnectState Reconnect_Notice(FrameSyncStruct * their, int num_conn, int seconds)
+{
+	UIReconnectState state;
+
+	for (int index = 0; index < Session.Players.Count() && index < MAX_PLAYERS; index++) {
+		UIReconnectPlayer player;
+		player.Name = Session.Shown_Name(Session.Players[index]->Player.ID, Session.Players[index]->Name);
+
+		unsigned progress = 0;
+		if (index > 0) {
+			int const connection = Ipx.Connection_Index(Session.Players[index]->Player.ID);
+			if (connection >= 0 && connection < num_conn) {
+				progress = SyncWaitElapsed - SyncBarFrameSync[connection].timing;
+			}
+		}
+
+		player.Color = (progress > 480) ? "#c80000" : ((progress > 240) ? "#c8c800" : "#00c800");
+		player.Filled = (progress >= 900) ? 0.0f : (1.0f - (float)progress / 900.0f);
+		state.Players.push_back(std::move(player));
+	}
+
+	state.Messages = ReconnectLines;
+
+	char buffer[128];
+	std::snprintf(buffer, sizeof(buffer), Fetch_String(TXT_TIME_ALLOWED), seconds);
+	state.TimeRemaining = buffer;
+	return(state);
+}
+
+
 /***************************************************************************
  * Process_Reconnect_Dialog -- processes the reconnection dialog           *
  *                                                                         *
@@ -2242,124 +2157,86 @@ static int Process_Reconnect_Dialog(CDTimerClass<SystemTimerClass> *timeout_time
 	FrameSyncStruct *their, int num_conn, int reconn, int fresh,
 	BasicTimerClass<SystemTimerClass> *timer)
 {
-	static int displayed_time = 0;	// time value currently displayed
-
-	static HWND disconnect_dialog;  /// the disconnect/kick dialog
-	static int disconnect_return;   /// set to IDCANCEL by Reconnect_Dialog_Proc
-
-	int new_time;
 	int oldest_index;						// index of person requiring a reconnect
 	int i,j;
-	char buf[256];							// for dialog text
+	char buf[256];							// for the notice's lines
 
-	//------------------------------------------------------------------------
-	/// Update the frame-sync progress info for Draw_Sync_Bars.
-	//------------------------------------------------------------------------
 	SyncWaitElapsed = *timer;
 	for (i = 0; i < num_conn; i++) {
 		SyncBarFrameSync[i] = their[i];
 	}
 
 	//------------------------------------------------------------------------
-	/// The first time through, create the disconnect/kick dialog.
+	// The first time through, put the notice up and tell the player what is happening.
 	//------------------------------------------------------------------------
 	if (fresh) {
 		TacticalActive = false;
-		disconnect_return = -1;
-		disconnect_dialog = WS_Create_Dialog(ProgramInstance, IDD_MPLAYER_DISCONNECT, MainWindow, Reconnect_Dialog_Proc, true);
-		Center_Window_Within_Window(disconnect_dialog);
-		if (disconnect_dialog) {
-			SetWindowLong(disconnect_dialog, DWL_USER, (LONG)&disconnect_return);
-			MouseCursor->Hide_Mouse();
-			ShowWindow(disconnect_dialog, SW_SHOWNORMAL);
-			UpdateWindow(disconnect_dialog);
-			MouseCursor->Show_Mouse();
+		ReconnectLines.clear();
+
+		while (Session.KickProposals.Count()) {
+			delete Session.KickProposals[0];
+			Session.KickProposals.Delete_Index(0);
 		}
+		memset(Session.KickVoteCount, 0, sizeof(Session.KickVoteCount));
+		memset(Session.KickVoteWho, 0xFF, sizeof(Session.KickVoteWho));
+
+		if (reconn) {
+			j = 0x7fffffff;
+			oldest_index = 0;
+			for (i = 0; i < num_conn; i++) {
+				if (their[i].frame < j) {
+					j = their[i].frame;
+					oldest_index = i;
+				}
+			}
+			if (Session.Is_Network_Game()) {
+				int const oldest_id = Ipx.Connection_ID(oldest_index);
+				sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Session.Shown_Name(oldest_id, Ipx.Connection_Name(oldest_id)).c_str());
+			} else {
+				sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Session.Shown_Name(Session.Players[1]->Player.ID, Session.Players[1]->Name).c_str());
+			}
+			Reconnect_Say(buf);
+			Reconnect_Say("");
+			if (Session.Type == GAME_INTERNET) {
+				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3));
+				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3B));
+				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3C));
+			}
+			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP2));
+			if (Session.Type == GAME_INTERNET) {
+				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP2B));
+			} else if (Session.Type == GAME_IPX) {
+				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP4));
+			}
+			Reconnect_Say("");
+			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP5));
+			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP1));
+			Reconnect_Say("");
+		} else {
+			sprintf(buf, Fetch_String(TXT_WAITING_FOR_CONNECTIONS));
+			Reconnect_Say(buf);
+		}
+
+		UI_Diplomacy_Close();
+		ReconnectBox.Show(Reconnect_Notice(their, num_conn, (int)(*timeout_timer / TIMER_SECOND)));
+		return(0);
 	}
 
 	//------------------------------------------------------------------------
 	/// If the user hit Cancel, bail out of the game.
 	//------------------------------------------------------------------------
-	if (disconnect_return == IDCANCEL) {
-		WS_Destroy_Dialog(disconnect_dialog, false);
-		TacticalActive = true;
-		Map.Flag_To_Redraw(GS_REDRAW_ALL);
-		return(1);
-	}
+	// The notice is modeless, so its kick votes and Cancel are read back on each pass.
+	if (ReconnectBox.Is_Shown()) {
+		ReconnectBox.Update(Reconnect_Notice(their, num_conn, (int)(*timeout_timer / TIMER_SECOND)));
 
-	//------------------------------------------------------------------------
-	// Convert the timer to seconds
-	//------------------------------------------------------------------------
-	new_time = *timeout_timer / TIMER_SECOND;
-
-	//------------------------------------------------------------------------
-	// If the timer has changed, or 'fresh' is set, redraw the dialog
-	//------------------------------------------------------------------------
-	if (fresh || new_time != displayed_time) {
-		displayed_time = new_time;
-
-		HWND item = GetDlgItem(disconnect_dialog, IDC_DISCONNECT_TIME_REMAINING);
-		if (item) {
-			sprintf(buf, Fetch_String(TXT_TIME_ALLOWED), displayed_time);
-			SendMessage(item, WM_SETTEXT, 0, (LPARAM)buf);
-		}
-		if (!(displayed_time & 1)) {
-			PostMessage(disconnect_dialog, WM_PAINT, 0, 0);
+		int const kick = ReconnectBox.Take_Kick_Vote();
+		if (kick >= 0 && kick < Session.Players.Count()) {
+			Propose_Kick_Player(kick);
 		}
 
-		/*
-		 * On creation, discard any stale kick proposals, clear the vote
-		 * tallies, and fill the message list box.
-		 */
-		if (fresh) {
-			while (Session.KickProposals.Count()) {
-				delete Session.KickProposals[0];
-				Session.KickProposals.Delete_Index(0);
-			}
-			memset(Session.KickVoteCount, 0, sizeof(Session.KickVoteCount));
-			memset(Session.KickVoteWho, 0xFF, sizeof(Session.KickVoteWho));
-
-			HWND listbox = GetDlgItem(disconnect_dialog, IDC_DISCONNECT_MESSAGES);
-			if (listbox) {
-				if (reconn) {
-					//...............................................................
-					// Find the index of the person we're trying to reconnect to
-					//...............................................................
-					j = 0x7fffffff;
-					oldest_index = 0;
-					for (i = 0; i < num_conn; i++) {
-						if (their[i].frame < j) {
-							j = their[i].frame;
-							oldest_index = i;
-						}
-					}
-					if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
-						sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Ipx.Connection_Name(Ipx.Connection_ID(oldest_index)));
-					} else {
-						sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Session.Players[1]->Name);
-					}
-					ListBox_AddString(listbox, buf);
-					ListBox_AddString(listbox, "");
-					if (Session.Type == GAME_INTERNET) {
-						ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP3));
-						ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP3B));
-						ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP3C));
-					}
-					ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP2));
-					if (Session.Type == GAME_INTERNET) {
-						ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP2B));
-					} else if (Session.Type == GAME_IPX) {
-						ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP4));
-					}
-					ListBox_AddString(listbox, "");
-					ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP5));
-					ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_HELP1));
-					ListBox_AddString(listbox, "");
-				} else {
-					sprintf(buf, Fetch_String(TXT_WAITING_FOR_CONNECTIONS));
-					ListBox_AddString(listbox, buf);
-				}
-			}
+		if (ReconnectBox.Cancelled()) {
+			Close_Reconnect_Dialog();
+			return(1);
 		}
 	}
 
@@ -2367,99 +2244,106 @@ static int Process_Reconnect_Dialog(CDTimerClass<SystemTimerClass> *timeout_time
 
 }	// end of Process_Reconnect_Dialog
 
-static int SyncNameButtonControlsIDs[MAX_PLAYERS] = {
-	IDC_DISCONNECT_PLAYER1,
-	IDC_DISCONNECT_PLAYER2,
-	IDC_DISCONNECT_PLAYER3,
-	IDC_DISCONNECT_PLAYER4,
-	IDC_DISCONNECT_PLAYER5,
-	IDC_DISCONNECT_PLAYER6,
-	IDC_DISCONNECT_PLAYER7,
-	IDC_DISCONNECT_PLAYER8
-};
-static int SyncBarControlIDs[MAX_PLAYERS] = {
-	IDC_DISCONNECT_PLAYER1_BOX,
-	IDC_DISCONNECT_PLAYER1_BOX,
-	IDC_DISCONNECT_PLAYER3_BOX,
-	IDC_DISCONNECT_PLAYER4_BOX,
-	IDC_DISCONNECT_PLAYER5_BOX,
-	IDC_DISCONNECT_PLAYER6_BOX,
-	IDC_DISCONNECT_PLAYER7_BOX,
-	IDC_DISCONNECT_PLAYER8_BOX
-};
-
-
 /// <summary>
-/// Fetches the connection index for a player.
+/// Finds a current session player by the stable ID used in the kick-vote arrays.
 /// </summary>
-/// <param name="player">The player ID to look up.</param>
-/// <returns>Returns with the connection index that belongs to the player.</returns>
-static int Connection_Index(int player)
+/// <param name="player">The player ID to find.</param>
+/// <returns>The matching current player, or NULL when the ID is not active.</returns>
+static NodeNameType * Current_Player_From_ID(int player)
 {
-	return(Ipx.Connection_Index(player));
+	if (player < 0 || player >= MAX_PLAYERS) {
+		return(NULL);
+	}
+
+	for (int index = 0; index < Session.Players.Count(); index++) {
+		NodeNameType * current = Session.Players[index];
+		if (current != NULL && current->Player.ID == player) {
+			return(current);
+		}
+	}
+	return(NULL);
 }
 
 
 /// <summary>
-/// Draws the frame sync bars on the reconnect dialog.
-/// Every player in the game gets a bar that shrinks and changes color as the wait on that
-/// player drags on, so the humans can see who the game is actually stalled on.
+/// Reports whether one player has already cast a counted vote against another.
 /// </summary>
-/// <param name="window">The reconnect dialog that owns the bar controls.</param>
-void Draw_Sync_Bars(HWND window)
+static bool Kick_Vote_Already_Cast(int kicker, int kickee)
 {
-	for (int i = 0; i < Session.Players.Count(); i++) {
-		RECT bar_winrect;
-		Get_Display_Rect(GetDlgItem(window, SyncBarControlIDs[i]), &bar_winrect);
+	if (kicker < 0 || kicker >= MAX_PLAYERS || kickee < 0 || kickee >= MAX_PLAYERS) {
+		return(false);
+	}
 
-		Rect bar_rect;
-		bar_rect.X = bar_winrect.left;
-		bar_rect.Y = bar_winrect.top;
-		bar_rect.Width = bar_winrect.right - bar_winrect.left;
-		bar_rect.Height = bar_winrect.bottom - bar_winrect.top;
-
-		int playerid = Connection_Index(Session.Players[i]->Player.ID);
-
-		unsigned progress;
-		if (i == 0) {
-			progress = 0;
-		} else {
-			progress = SyncWaitElapsed - SyncBarFrameSync[playerid].timing;
+	int const votes = Session.KickVoteCount[kickee];
+	if (votes < 0 || votes > MAX_PLAYERS) {
+		return(false);
+	}
+	for (int index = 0; index < votes; index++) {
+		if (Session.KickVoteWho[kickee][index] == kicker) {
+			return(true);
 		}
+	}
+	return(false);
+}
 
-		unsigned short color = DSurface::Build_Hicolor_Pixel(0, 200, 0);
-		if (progress > 240) {
-			color = DSurface::Build_Hicolor_Pixel(200, 200, 0);
-			if (progress > 480) {
-				color = DSurface::Build_Hicolor_Pixel(200, 0, 0);
+
+/// <summary>
+/// Reports whether the bounded pending queue already contains this exact vote.
+/// </summary>
+static bool Kick_Proposal_Already_Pending(int kicker, int kickee)
+{
+	for (int index = 0; index < Session.KickProposals.Count(); index++) {
+		GlobalPacketType const * proposal = Session.KickProposals[index];
+		if (proposal != NULL
+			&& proposal->Kick.KickerID == static_cast<unsigned int>(kicker)
+			&& proposal->Kick.KickeeID == static_cast<unsigned int>(kickee)) {
+			return(true);
+		}
+	}
+	return(false);
+}
+
+
+/// <summary>
+/// Removes a departing player as both a kick target and a voter, including pending proposals.
+/// </summary>
+/// <param name="player">The stable player ID leaving the current session.</param>
+void Forget_Kick_Player(int player)
+{
+	if (player < 0 || player >= MAX_PLAYERS) {
+		return;
+	}
+
+	for (int index = Session.KickProposals.Count() - 1; index >= 0; index--) {
+		GlobalPacketType * proposal = Session.KickProposals[index];
+		if (proposal == NULL
+			|| proposal->Kick.KickerID == static_cast<unsigned int>(player)
+			|| proposal->Kick.KickeeID == static_cast<unsigned int>(player)) {
+			delete proposal;
+			Session.KickProposals.Delete_Index(index);
+		}
+	}
+
+	for (int target = 0; target < MAX_PLAYERS; target++) {
+		int retained[MAX_PLAYERS];
+		int retained_count = 0;
+		int const votes = Session.KickVoteCount[target];
+		if (target != player && votes >= 0 && votes <= MAX_PLAYERS) {
+			for (int index = 0; index < votes; index++) {
+				int const voter = Session.KickVoteWho[target][index];
+				if (voter != player && Current_Player_From_ID(voter) != NULL) {
+					retained[retained_count++] = voter;
+				}
 			}
 		}
 
-		int w = std::max(100 - (int)(100 * progress / 1200), 0) * bar_rect.Width;
-		bar_rect.Width = std::max(6, w / 100);
-
-		AlternateSurface->Fill_Rect(AlternateSurface->Get_Rect(), bar_rect, color);
+		memset(Session.KickVoteWho[target], 0xFF, sizeof(Session.KickVoteWho[target]));
+		if (retained_count > 0) {
+			memcpy(Session.KickVoteWho[target], retained, retained_count * sizeof(retained[0]));
+		}
+		Session.KickVoteCount[target] = retained_count;
 	}
 }
-
-void Cast_Kick_Vote(int kicker, int kickee);
-
-/// <summary>
-/// Trims the message list box and scrolls it to the end.
-/// Use this routine after adding a line to the reconnect dialog's message list, so that
-/// the list stays a manageable length and the newest message stays in view.
-/// </summary>
-/// <param name="listbox">The list box to trim.</param>
-void ListBox_Trim(HWND listbox)
-{
-	int string_count = ListBox_GetCount(listbox);
-	if (string_count > 50) {
-		ListBox_DeleteString(listbox, 0);
-		string_count--;
-	}
-	ListBox_SetTopIndex(listbox, string_count - 1);
-}
-
 
 /// <summary>
 /// Proposes that a player be kicked out of the game.
@@ -2468,226 +2352,127 @@ void ListBox_Trim(HWND listbox)
 /// Proposing to kick yourself, or to kick anybody at all during a tournament game, earns
 /// nothing but a message in the dialog.
 /// </summary>
-/// <param name="window">The reconnect dialog to report the outcome in.</param>
 /// <param name="id">Index into the session player list of the one to be kicked.</param>
-void Propose_Kick_Player(HWND window, int id)
+static void Propose_Kick_Player(int id)
 {
 	if (id < 0 || id >= Session.Players.Count()) {
 		return;
 	}
 
 	DebugString("Propose_Kick_Player %d - %s. Local id is %d\n", id, Session.Players[id]->Name, Session.Players[0]->Player.ID);
-	HWND listbox = GetDlgItem(window, IDC_DISCONNECT_MESSAGES);
 
 	if (id == 0) {
-		ListBox_AddString(listbox, Fetch_String(TXT_RECONNECT_KICK_SELF));
-		ListBox_Trim(listbox);
+		Reconnect_Say(Fetch_String(TXT_RECONNECT_KICK_SELF));
 		return;
 	}
 
 	if (Session.Type == GAME_INTERNET && WestwoodOnline_Tournament) {
-		ListBox_AddString(listbox, Fetch_String(TXT_CANT_KICK));
-		ListBox_Trim(listbox);
+		Reconnect_Say(Fetch_String(TXT_CANT_KICK));
+		return;
+	}
+
+	int const kicker = Session.Players[0]->Player.ID;
+	int const kickee = Session.Players[id]->Player.ID;
+	if (Current_Player_From_ID(kicker) == NULL || Current_Player_From_ID(kickee) == NULL
+		|| Kick_Vote_Already_Cast(kicker, kickee)) {
 		return;
 	}
 
 	GlobalPacketType gpacket;
-	gpacket.Command = NET_PROPOSE_KICK;
-	strncpy(gpacket.Name, Session.Players[0]->Name, ARRAY_SIZE(gpacket.Name));
-	gpacket.Kick.KickerID = Session.Players[0]->Player.ID;
-	gpacket.Kick.KickeeID = Session.Players[id]->Player.ID;
+	NetGlobal::Initialize_Packet(gpacket, NET_PROPOSE_KICK);
+	strncpy(gpacket.Name, Session.Players[0]->Name, ARRAY_SIZE(gpacket.Name) - 1);
+	gpacket.Name[ARRAY_SIZE(gpacket.Name) - 1] = '\0';
+	gpacket.Kick.KickerID = static_cast<unsigned int>(kicker);
+	gpacket.Kick.KickeeID = static_cast<unsigned int>(kickee);
 
 	for (int i = 1; i < Session.Players.Count(); i++) {
 		DebugString("Sending kick proposal to %s\n", Session.Players[i]->Name);
 		Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 1, &Session.Players[i]->Address);
 	}
 
-	Cast_Kick_Vote(Session.Players[0]->Player.ID, Session.Players[id]->Player.ID);
+	Cast_Kick_Vote(kicker, kickee);
 }
 
 
 /// <summary>
 /// Handles a kick proposal arriving from another player.
-/// The packet is copied and queued up on the session, so that the wait-for-players loop
-/// can act on the proposal when it next gets the chance.
+/// The canonical voter and target are copied into a bounded, deduplicated queue so that the
+/// wait-for-players loop can act on the proposal when it next gets the chance.
 /// </summary>
-/// <param name="packet">The global packet that carries the kick proposal.</param>
-void Kick_Packet_Received(GlobalPacketType & packet, IPXAddressClass & address)
+/// <param name="kicker">The current member matched from the packet's source address.</param>
+/// <param name="kickee">The current member that voter wants removed.</param>
+/// <returns>NONE when queued, otherwise the reason the proposal was refused.</returns>
+NetGlobal::DecodeError Kick_Packet_Received(int kicker, int kickee)
 {
-	GlobalPacketType *newpacket = new GlobalPacketType;
-	memcpy(newpacket, &packet, sizeof(*newpacket));
-	Session.KickProposals.Add(newpacket);
+	NodeNameType * kicker_player = Current_Player_From_ID(kicker);
+	NodeNameType * kickee_player = Current_Player_From_ID(kickee);
+	if (kicker_player == NULL || kickee_player == NULL) {
+		return(NetGlobal::DecodeError::INVALID_KICK_PLAYER);
+	}
+	if (kicker == kickee) {
+		return(NetGlobal::DecodeError::SELF_KICK);
+	}
+	if (Kick_Vote_Already_Cast(kicker, kickee)
+		|| Kick_Proposal_Already_Pending(kicker, kickee)) {
+		return(NetGlobal::DecodeError::DUPLICATE_KICK_PROPOSAL);
+	}
+	if (Session.KickProposals.Count() >= MAX_PLAYERS * MAX_PLAYERS) {
+		return(NetGlobal::DecodeError::KICK_PROPOSAL_QUEUE_FULL);
+	}
+
+	GlobalPacketType * newpacket = new GlobalPacketType;
+	NetGlobal::Initialize_Packet(*newpacket, NET_PROPOSE_KICK);
+	strncpy(newpacket->Name, kicker_player->Name, ARRAY_SIZE(newpacket->Name) - 1);
+	newpacket->Name[ARRAY_SIZE(newpacket->Name) - 1] = '\0';
+	newpacket->Kick.KickerID = static_cast<unsigned int>(kicker);
+	newpacket->Kick.KickeeID = static_cast<unsigned int>(kickee);
+	if (!Session.KickProposals.Add(newpacket)) {
+		delete newpacket;
+		return(NetGlobal::DecodeError::KICK_PROPOSAL_QUEUE_FULL);
+	}
+
+	return(NetGlobal::DecodeError::NONE);
 }
 
 
 /// <summary>
 /// Records a vote to kick a player out of the game.
 /// A player gets only the one vote against any given victim, so a repeat vote is quietly
-/// discarded. In a network game the vote is announced in the reconnect dialog's message
-/// list, so everyone can see who wants whom gone.
+/// discarded. In a network game the vote is announced on the reconnect notice.
 /// </summary>
 /// <param name="kicker">Player ID of the one casting the vote.</param>
 /// <param name="kickee">Player ID of the one being voted against.</param>
-void Cast_Kick_Vote(int kicker, int kickee)
+/// <returns>True when a new bounded vote was recorded.</returns>
+bool Cast_Kick_Vote(int kicker, int kickee)
 {
 	char buffer[256];
+	NodeNameType * kicker_player = Current_Player_From_ID(kicker);
+	NodeNameType * kickee_player = Current_Player_From_ID(kickee);
+	if (kicker_player == NULL || kickee_player == NULL || kicker == kickee) {
+		return(false);
+	}
+	if (Kick_Vote_Already_Cast(kicker, kickee)) {
+		return(false);
+	}
 
 	int votes = Session.KickVoteCount[kickee];
-	for (int i = 0; i < votes; i++) {
-		if (Session.KickVoteWho[kickee][i] == kicker) {
-			return;
-		}
+	if (votes < 0 || votes >= MAX_PLAYERS) {
+		return(false);
 	}
 
 	Session.KickVoteWho[kickee][votes] = kicker;
 	Session.KickVoteCount[kickee]++;
 
-	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
-		char const * kicker_name = Ipx.Connection_Name(kicker);
-		if (kicker_name == NULL) {
-			kicker_name = Session.Players[0]->Name;
-		}
-
-		DebugString("Player %s votes to kick player %s from the game\n", kicker_name, Ipx.Connection_Name(kickee));
-		sprintf(buffer, Fetch_String(TXT_RECONNECT_KICK_RECEIVED), kicker_name, Ipx.Connection_Name(kickee));
-
-		HWND topwindow = WS_Top_Window();
-		HWND listbox = GetDlgItem(topwindow, IDC_DISCONNECT_MESSAGES);
-		ListBox_AddString(listbox, buffer);
-		ListBox_Trim(listbox);
-	}
-}
-
-
-/// <summary>
-/// Handles the messages for the reconnect dialog.
-/// This is the dialog that appears when the game stalls waiting on somebody. It paints the
-/// per-player sync bars, offers a kick button for each player in the game, and keeps
-/// pinging the game server for the duration of an internet game stall.
-/// </summary>
-#define PING_TIMER 1
-#define PING_TIMEOUT 1000
-BOOL CALLBACK Reconnect_Dialog_Proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
-{
-	int * rc = (int *)GetWindowLong(window, DWL_USER);
-
-	switch (message) {
-		case IDCANCEL:
-			Remove_Modeless_Dialog(window);
-			break;
-
-		case WM_DRAWITEM:
-			OwnerDraw::Draw_Item((DRAWITEMSTRUCT *)lparam);
-			return(TRUE);
-
-		case WM_PAINT:
-			OwnerDraw::Draw_Dialog_Back(window);
-			Draw_Sync_Bars(window);
-			ValidateRect(window, NULL);
-			break;
-
-		case WM_INITDIALOG: {
-			OwnerDraw::Subclass_Dialog(window, 0);
-			Center_Window_Within_Window(window);
-			Add_Modeless_Dialog(window);
-
-			int i;
-			for (i = 0; i < MAX_PLAYERS; i++) {
-				HWND button = GetDlgItem(window, SyncNameButtonControlsIDs[i]);
-				EnableWindow(button, FALSE);
-				HWND bar = GetDlgItem(window, SyncBarControlIDs[i]);
-				EnableWindow(bar, FALSE);
-			}
-
-			for (i = 0; i < MAX_PLAYERS; i++) {
-				HWND button = GetDlgItem(window, SyncNameButtonControlsIDs[i]);
-				HWND bar = GetDlgItem(window, SyncBarControlIDs[i]);
-				if (i < Session.Players.Count()) {
-					SendMessage(button, WM_SETTEXT, 0, (LPARAM)Session.Players[i]->Name);
-					EnableWindow(button, TRUE);
-					EnableWindow(bar, TRUE);
-				} else {
-					DestroyWindow(button);
-					DestroyWindow(bar);
-				}
-			}
-
-			if (Session.Type == GAME_INTERNET) {
-				g_PingsSent = 0;
-				g_PingsReceived = 0;
-				SetTimer(window, PING_TIMER, PING_TIMEOUT, NULL);
-			}
-			break;
-		}
-
-		case WM_MOVING:
-			return(On_WM_MOVING(window, wparam, lparam));
-
-		case WM_CTLCOLORMSGBOX:
-		case WM_CTLCOLOREDIT:
-		case WM_CTLCOLORLISTBOX:
-		case WM_CTLCOLORBTN:
-		case WM_CTLCOLORDLG:
-		case WM_CTLCOLORSCROLLBAR:
-		case WM_CTLCOLORSTATIC:
-			return((BOOL)GetStockObject(BLACK_BRUSH));
-
-		case WM_TIMER:
-			if (Session.Type == GAME_INTERNET && wparam == PING_TIMER && g_PingsSent < 5) {
-				int handle;
-				g_pNetUtil->RequestPing(g_GameServerHost, PING_TIMEOUT, &handle);
-				g_PingsSent++;
-				if (g_PingsSent < 5) {
-					SetTimer(window, PING_TIMER, PING_TIMEOUT, NULL);
-				}
-			}
-			break;
-
-		case WM_ERASEBKGND:
-			return(TRUE);
-
-		case WM_COMMAND:
-			switch (LOWORD(wparam)) {
-				case IDC_DISCONNECT_PLAYER1:
-					Propose_Kick_Player(window, 0);
-					break;
-
-				case IDC_DISCONNECT_PLAYER2:
-					Propose_Kick_Player(window, 1);
-					break;
-
-				case IDC_DISCONNECT_PLAYER3:
-					Propose_Kick_Player(window, 2);
-					break;
-
-				case IDC_DISCONNECT_PLAYER4:
-					Propose_Kick_Player(window, 3);
-					break;
-
-				case IDC_DISCONNECT_PLAYER5:
-					Propose_Kick_Player(window, 4);
-					break;
-
-				case IDC_DISCONNECT_PLAYER6:
-					Propose_Kick_Player(window, 5);
-					break;
-
-				case IDC_DISCONNECT_PLAYER7:
-					Propose_Kick_Player(window, 6);
-					break;
-
-				case IDC_DISCONNECT_PLAYER8:
-					Propose_Kick_Player(window, 7);
-					break;
-
-				case IDCANCEL:
-					*rc = IDCANCEL;
-					break;
-			}
-			break;
+	if (Session.Is_Network_Game()) {
+		DebugString("Player %s votes to kick player %s from the game\n",
+			kicker_player->Name, kickee_player->Name);
+		snprintf(buffer, sizeof(buffer), Fetch_String(TXT_RECONNECT_KICK_RECEIVED),
+			Session.Shown_Name(kicker, kicker_player->Name).c_str(),
+			Session.Shown_Name(kickee, kickee_player->Name).c_str());
+		Reconnect_Say(buffer);
 	}
 
-	return(FALSE);
+	return(true);
 }
 
 
@@ -2700,12 +2485,8 @@ BOOL CALLBACK Reconnect_Dialog_Proc(HWND window, UINT message, WPARAM wparam, LP
 /// </summary>
 static void Close_Reconnect_Dialog(void)
 {
-	//------------------------------------------------------------------------
-	// If the reconnect dialog was shown, force the map to redraw.
-	//------------------------------------------------------------------------
-	HWND dialog = WS_Find_Dialog(IDD_MPLAYER_DISCONNECT);
-	if (dialog) {
-		WS_Destroy_Dialog(dialog, false);
+	if (ReconnectBox.Is_Shown()) {
+		ReconnectBox.Hide();
 		TacticalActive = true;
 		Map.Flag_To_Redraw(GS_REDRAW_ALL);
 		Map.Render();
@@ -2769,10 +2550,9 @@ void Kick_Player_Now(ConnManClass *net, int kickee, FrameSyncStruct * their, boo
 
 	for (int i = kickee; i < net->Num_Connections() - 1; i++) {
 		their[i] = their[i+1];
-		Session.KickVoteCount[i] = Session.KickVoteCount[i+1];
-		memcpy(Session.KickVoteWho[i], Session.KickVoteWho[i+1], sizeof(Session.KickVoteWho[i]));
 	}
 
+	Forget_Kick_Player(id);
 	Destroy_Connection(id, error);
 }
 
@@ -2810,7 +2590,7 @@ static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their)
 	//------------------------------------------------------------------------
 	// For network, destroy the oldest connection
 	//------------------------------------------------------------------------
-	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
+	if (Session.Is_Network_Game()) {
 		j = 0x7fffffff;
 		oldest_index = 0;
 		for (i = 0; i < net->Num_Connections(); i++) {
@@ -2840,7 +2620,7 @@ static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their)
 				their[i].sent = their[i+1].sent;
 				their[i].recv = their[i+1].recv;
 			}
-			if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
+			if (Session.Is_Network_Game()) {
 				Destroy_Connection(id,1);
 			}
 		}
@@ -2883,8 +2663,10 @@ static void Stop_Game(bool is_cancelled)
 		ConnectionLost = true;
 		if (!is_cancelled) Session.SawGameCompletion = true;
 		Session.OutOfSync = true;
-		Register_Game_End_Time();
-		Send_Statistics_Packet();
+		if (!GameStatisticsPacketSent) {
+			Register_Game_End_Time();
+			Send_Statistics_Packet();
+		}
 	}
 }	// end of Stop_Game
 
@@ -3060,6 +2842,7 @@ static int Add_Uncompressed_Events(void *buf, int bufsize, int frame_delay,
 		// Transfer the event in OutList to DoList, un-queue the OutList event.
 		//.....................................................................
 		OutList.front().IsExecuted = 0;
+		Sync_Record_Event(OutList.front(), SYNC_EVENT_QUEUED);
 		DoList.push_back(OutList.front());
 
 		//.....................................................................
@@ -3397,303 +3180,112 @@ static int Add_Compressed_Events(void *buf, int bufsize, int frame_delay,
 }	// end of Add_Compressed_Events
 
 
-/***************************************************************************
- * Breakup_Receive_Packet -- Splits a big packet into little ones.         *
- *                                                                         *
- * INPUT:                                                                  *
- *      buf         buffer to break up                                     *
- *      bufsize      length of buffer                                      *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      # events added to queue, -1 if fatal error (queue is full)         *
- *    (return value includes any FRAMEINFO packets encountered;            *
- *      FRAMESYNC's are ignored)                                           *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   11/21/1995 BRR : Created.                                             *
- *=========================================================================*/
-static int Breakup_Receive_Packet(void *buf, int bufsize )
+/// <summary>
+/// Runs one due event for the house that sent it and marks it executed. EXIT, OPTIONS and
+/// PAGEUSER run only when this machine's player sent them; in a network game, another player's
+/// EXIT closes that player's connection instead. Any EXIT, another player's included, marks the
+/// sending house as having given up and, in an internet game, can send the statistics packet.
+/// A FRAMEINFO event is only marked.
+/// </summary>
+/// <param name="house">The index of the sending house, which is also its connection ID.</param>
+/// <param name="their">The frame sync entries, kept in step with the connections; NULL if net is.</param>
+static void Execute_Queued_Event(EventClass & event, HousesType house, ConnManClass * net,
+	FrameSyncStruct * their)
 {
-	int count = 0;
+	//...............................................................
+	// Only execute EXIT & OPTIONS commands if they're from myself.
+	//...............................................................
+	if (event.Type==EventClass::EXIT ||
+			event.Type==EventClass::OPTIONS ||
+			event.Type==EventClass::PAGEUSER) {
 
-	/*
-	**	is there enough leftover for another record
-	*/
-	switch (Session.CommProtocol) {
-		case (COMM_PROTOCOL_SINGLE_NO_COMP):
-			count = Extract_Uncompressed_Events(buf, bufsize);
-			break;
+		if (event.Type==EventClass::EXIT) {
+			int house_count = Houses.Count();
+			/*
+			**	Flag that this house lost because it quit.
+			*/
+			HousesType quithouse = HOUSE_NONE;
+			HouseClass *quithptr = NULL;
 
-		default:
-			count = Extract_Compressed_Events(buf, bufsize);
-			break;
-	}
-
-	return(count);
-
-}	/* end of Breakup_Receive_Packet */
-
-
-/***************************************************************************
- * Extract_Uncompressed_Events -- extracts events from a packet            *
- *                                                                         *
- * INPUT:                                                                  *
- *      buf         buffer containing events to extract                    *
- *      bufsize      length of 'buf'                                       *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      # events extracted                                                 *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   11/21/1995 DRD : Created.                                             *
- *=========================================================================*/
-static int Extract_Uncompressed_Events(void *buf, int bufsize)
-{
-	int count = 0;
-	int pos = 0;
-	int leftover = bufsize;
-	EventClass *event;
-
-	//------------------------------------------------------------------------
-	// Loop until there are no more events in the packet
-	//------------------------------------------------------------------------
-	while (leftover >= sizeof(EventClass) ) {
-
-		event = (EventClass *)(((char *)buf) + pos);
-
-		//.....................................................................
-		// add event to the DoList, only if it's not a FRAMESYNC
-		// (but FRAMEINFO's do get added.)
-		//.....................................................................
-		if (event->Type != EventClass::FRAMESYNC) {
-			event->IsExecuted = 0;
-
-			//..................................................................
-			// Special processing for variable-sized events
-			//..................................................................
-			if (event->Type == EventClass::ADDPLAYER) {
-				event->Data.Variable.Pointer = new char[event->Data.Variable.Size];
-				memcpy (event->Data.Variable.Pointer,
-					((char *)buf) + sizeof(EventClass),
-					event->Data.Variable.Size);
-
-				pos += event->Data.Variable.Size;
-				leftover -= event->Data.Variable.Size;
+			for (int player = 0; player < house_count ; player++) {
+				quithouse = (HousesType)(player);
+				quithptr = Houses[quithouse];
+				if (!quithptr) {
+					continue;
+				}
+				if (quithptr->HeapID == event.ID) {
+					quithptr->IsGiverUpper = true;
+					break;
+				}
 			}
 
-			DoList.push_back( *event );
-
-			//..................................................................
-			// Keep count of how many events we add to the queue
-			//..................................................................
-			count++;
+			/*
+			**	Send the game statistics packet now since the game is effectivly over
+			*/
+			if (CountAliveTeams(quithptr) == 1 &&
+					Session.Type == GAME_INTERNET &&
+					!GameStatisticsPacketSent) {
+				Session.SawGameCompletion = true;
+				Register_Game_End_Time();
+				Send_Statistics_Packet();		// Event - player aborted, and there were only 2 left.
+			}
+			if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent && PlayerPtr != NULL && PlayerPtr == quithptr) {
+				DebugString("Sending game results because I quit, but didn't see completion");
+				Register_Game_End_Time();
+				Send_Statistics_Packet();
+			}
 		}
 
-		//.....................................................................
-		// Point to the next position in the buffer; decrement our 'leftover'
-		//.....................................................................
-		pos += sizeof(EventClass);
-		leftover -= sizeof(EventClass);
-	}
-
-	return(count);
-
-}	// end of Extract_Uncompressed_Events
-
-
-/***************************************************************************
- * Extract_Compressed_Events -- extracts events from a packet              *
- *                                                                         *
- * INPUT:                                                                  *
- *      buf         buffer containing events to extract                    *
- *      bufsize      length of 'buf'                                       *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      # events extracted                                                 *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   11/21/1995 DRD : Created.                                             *
- *=========================================================================*/
-static int Extract_Compressed_Events(void *buf, int bufsize)
-{
-	int pos = 0;                // current buffer parsing position
-	int leftover = bufsize;     // # bytes left to process
-	EventClass *event;          // event ptr for parsing buffer
-	int count = 0;              // # events processed
-	int datasize = 0;           // size of data to copy
-	EventClass eventdata;       // stores Frame, ID, etc
-	unsigned char numunits = 0; // # units stored in compressed MegaMissions
-
-	//------------------------------------------------------------------------
-	// Clear work event structure
-	//------------------------------------------------------------------------
-	memset (&eventdata, 0, sizeof(EventClass));
-
-	//------------------------------------------------------------------------
-	// Assume the first event is a FRAMEINFO event
-	// Init 'datasize' to the amount of data to copy, minus the EventType value
-	// For the 1st packet only, this will include all info before the Data
-	// union, plus the size of the FrameInfo structure, minus the EventType size.
-	//------------------------------------------------------------------------
-	datasize = (offsetof(EventClass, Data) +
-		size_of(EventClass, Data.FrameInfo)) - size_of(EventClass, Type);
-	event = (EventClass *)(((char *)buf) + pos);
-
-	while ((unsigned)leftover >= (datasize + size_of(EventClass, Type)) ) {
-
-		//.....................................................................
-		// add event to the DoList, only if it's not a FRAMESYNC
-		// (but FRAMEINFO's do get added.)
-		//.....................................................................
-		if (event->Type != EventClass::FRAMESYNC) {
-			//..................................................................
-			// initialize the common data from the FRAMEINFO event
-			// keeping IsExecuted 0
-			//..................................................................
-			if (event->Type == EventClass::FRAMEINFO) {
-				eventdata.Frame = event->Frame;
-				eventdata.ID = event->ID;
-
-				//...............................................................
-				// Adjust position past the common data
-				//...............................................................
-				pos += (offsetof(EventClass, Data) -
-						 size_of(EventClass, Type));
-				leftover -= (offsetof(EventClass, Data) -
-								size_of(EventClass, Type));
+		if (Debug_Print_Events) {
+			if (event.Type==EventClass::EXIT) {
+				DebugString("Exit Event: ID:%d (%s),  Event Frame:%d,  My Frame:%d\n",
+					event.ID,
+					Houses[(HousesType)(event.ID)]->IniName.c_str(),
+					event.Frame,
+					Frame);
 			}
-			//..................................................................
-			// if MEGAMISSION event get the number of units (events to generate)
-			//..................................................................
-			else if (event->Type == EventClass::MEGAMISSION) {
-				numunits = *(((unsigned char *)buf) + pos + sizeof(eventdata.Type));
-				pos += sizeof(numunits);
-				leftover -= sizeof(numunits);
-			}
+		}
 
-			//..................................................................
-			// clear the union data portion of the event
-			//..................................................................
-			memset (&eventdata.Data, 0, sizeof(eventdata.Data));
-			eventdata.Type = event->Type;
-			datasize = EventClass::EventLength[ eventdata.Type ];
-
-			switch (eventdata.Type) {
-				case (EventClass::RESPONSE_TIME):
-					memcpy ( &eventdata.Data.FrameInfo.Delay,
-						((char *)buf) + pos + size_of(EventClass, Type),
-						datasize );
-					break;
-
-				case (EventClass::ADDPLAYER):
-
-					memcpy ( &eventdata.Data.Variable.Size,
-						((char *)buf) + pos + size_of(EventClass, Type),
-						datasize );
-
-					eventdata.Data.Variable.Pointer =
-						new char[eventdata.Data.Variable.Size];
-					memcpy (eventdata.Data.Variable.Pointer,
-						((char *)buf) + pos + size_of(EventClass, Type) + datasize,
-						eventdata.Data.Variable.Size);
-
-					pos += eventdata.Data.Variable.Size;
-					leftover -= eventdata.Data.Variable.Size;
-
-					break;
-
-				case (EventClass::MEGAMISSION):
-					memcpy ( &eventdata.Data.MegaMission,
-						((char *)buf) + pos + size_of(EventClass, Type),
-						datasize );
-
-					if (numunits > 1) {
-						pos += (datasize + size_of(EventClass, Type));
-						leftover -= (datasize + size_of(EventClass, Type));
-						datasize = sizeof(eventdata.Data.MegaMission.Whom);
-
-						while (numunits) {
-
-							DoList.push_back( eventdata );
-
-							//......................................................
-							// Keep count of how many events we add to the queue
-							//......................................................
-							count++;
-							numunits--;
-							memcpy ( &eventdata.Data.MegaMission.Whom,
-								((char *)buf) + pos, datasize );
-
-							//......................................................
-							// if one unit left fall thru to normal code
-							//......................................................
-							if (numunits == 1) {
-								datasize -= size_of(EventClass, Type);
-								break;
-							}
-							else {
-								pos += datasize;
-								leftover -= datasize;
-							}
-						}
+		if (event.ID == PlayerPtr->HeapID) {
+			Sync_Record_Event(event, SYNC_EVENT_EXECUTED);
+			event.Execute();
+		} else if (event.Type==EventClass::EXIT) {
+		//............................................................
+		// If this EXIT event isn't from myself, destroy the connection
+		//	for that player.  The HousesType for this event is the
+		// connection ID.
+		//............................................................
+			if (Session.Is_Network_Game() && net) {
+				int index = net->Connection_Index (house);
+				if (index != -1) {
+					for (int k = index; k < net->Num_Connections() - 1; k++) {
+						their[k] = their[k+1];
 					}
-					break;
-
-				default:
-					memcpy ( &eventdata.Data,
-						((char *)buf) + pos + size_of(EventClass, Type),
-						datasize );
-					break;
-			}
-
-			DoList.push_back( eventdata );
-
-			//..................................................................
-			// Keep count of how many events we add to the queue
-			//..................................................................
-			count++;
-
-			pos += (datasize + size_of(EventClass, Type));
-			leftover -= (datasize + size_of(EventClass, Type));
-
-			if (leftover) {
-				event = (EventClass *)(((char *)buf) + pos);
-				datasize = EventClass::EventLength[ event->Type ];
-				if (event->Type == EventClass::MEGAMISSION) {
-					datasize += sizeof(numunits);
+					Destroy_Connection(house,0);
 				}
 			}
 		}
-		//.....................................................................
-		// FRAMESYNC event: This >should< be the only event in the buffer,
-		// and it will be uncompressed.
-		//.....................................................................
-		else {
-			pos += (datasize + size_of(EventClass, Type));
-			leftover -= (datasize + size_of(EventClass, Type));
-			event = (EventClass *)(((char *)buf) + pos);
-
-			//..................................................................
-			// size of FRAMESYNC event - EventType size
-			//..................................................................
-			datasize = (offsetof(EventClass, Data) +
-							size_of(EventClass, Data.FrameInfo)) -
-							size_of(EventClass, Type);
-		}
 	}
 
-	return(count);
+	//...............................................................
+	// A FRAMEINFO event has no action; Execute_DoList compares
+	// the checksum it reports before running any event of the frame.
+	//...............................................................
+	else if (event.Type == EventClass::FRAMEINFO) {
+	}
+	//...............................................................
+	// Execute other commands
+	//...............................................................
+	else {
+		Sync_Record_Event(event, SYNC_EVENT_EXECUTED);
+		event.Execute();
+	}
 
-}	// end of Extract_Compressed_Events
+	//...............................................................
+	// Mark this event as executed.
+	//...............................................................
+	event.IsExecuted = 1;
+}
 
 
 /***************************************************************************
@@ -3733,9 +3325,13 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 {
 	HousesType house;
 	HouseClass *hptr;
-	int i,j,k;
+	int i,j;
 	int index;
-	int check_crc;
+	int const previous_execution_frame = LastExecutedFrame;
+	LastExecutedFrame = Frame;
+
+	// The wait for the other players can draw a dialog after Main_Loop's reset.
+	Reset_Float_State();
 
 #if (TIMING_FIX)
 	//
@@ -3758,6 +3354,102 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 		}
 	}
 #endif
+
+	//------------------------------------------------------------------------
+	// Compare the checksums the other systems reported before executing any of
+	// this frame's events, so that a report describes the same frame boundary on
+	// every machine, and so that a frame several players disagree on is reported
+	// once naming all of them.
+	//
+	// A null skip_crc timer means the caller wants the comparison.
+	//------------------------------------------------------------------------
+	if (skip_crc == NULL || *skip_crc == 0) {
+
+		EventClass mismatches[MAX_PLAYERS];
+		int mismatch_count = 0;
+
+		for (j = 0; j < (int)DoList.size(); j++) {
+
+			if (DoList[j].Type != EventClass::FRAMEINFO
+				|| DoList[j].Frame != Frame
+				|| DoList[j].IsExecuted
+				|| DoList[j].Data.FrameInfo.Delay >= ARRAY_SIZE(CRC)) {
+				continue;
+			}
+
+			//..................................................................
+			// The identifier arrived over the network, so it is bounded before it
+			// reaches the heap or the out-of-sync flags.
+			//..................................................................
+			if (DoList[j].ID < 0 || DoList[j].ID >= Houses.Count()
+				|| DoList[j].ID >= MAX_PLAYERS
+				|| Sync_Is_Out_Of_Sync(DoList[j].ID)) {
+				continue;
+			}
+
+			hptr = Houses[(HousesType)(DoList[j].ID)];
+			if (hptr == NULL || (!hptr->IsHuman && !hptr->IsPlayerControl)) {
+				continue;
+			}
+
+			index = ((DoList[j].Frame - DoList[j].Data.FrameInfo.Delay) &
+				ARRAY_SIZE(CRC)-1);
+			if (CRC[index] == DoList[j].Data.FrameInfo.CRC) {
+				continue;
+			}
+
+			DebugString("Player %s (house %d) has gone out of sync on frame %d\n",
+				hptr->IniName.c_str(), DoList[j].ID, Frame);
+			Sync_Mark_Out_Of_Sync(DoList[j].ID);
+
+			if (mismatch_count < ARRAY_SIZE(mismatches)) {
+				mismatches[mismatch_count] = DoList[j];
+				mismatch_count++;
+			}
+		}
+
+		if (mismatch_count > 0) {
+
+			Report_Out_Of_Sync(mismatches, mismatch_count, CRC, ARRAY_SIZE(CRC));
+
+			if (net == NULL || !Session.Is_Network_Game()) {
+
+				// Without a network connection there is nobody to decide with, so the
+				// plain box is shown.
+				Session.Suspended++;
+				int choice = WWMessageBox().Process(TXT_OUT_OF_SYNC, TXT_CONTINUE, TXT_STOP);
+				Session.Suspended--;
+				if (choice != 0) {
+					return(0);
+				}
+				Map.Flag_To_Redraw(GS_REDRAW_ALL);
+
+			} else if (SaveManager.Multiplayer_Load_Is_Pending()) {
+
+				// The load every machine agreed on brings them back into step.
+				return(1);
+
+			} else {
+				switch (DesyncDialog.Run()) {
+					case DesyncDialogClass::OutcomeType::Continue:
+						for (int id = 0; id < MAX_PLAYERS; id++) {
+							if (Sync_Is_Out_Of_Sync(id) && net->Connection_Index(id) >= 0) {
+								Destroy_Connection(id, -1);
+							}
+						}
+						Map.Flag_To_Redraw(GS_REDRAW_ALL);
+						break;
+
+					case DesyncDialogClass::OutcomeType::Load:
+						return(1);
+
+					case DesyncDialogClass::OutcomeType::Quit:
+						Sign_Off_Match();
+						return(0);
+				}
+			}
+		}
+	}
 
 	//------------------------------------------------------------------------
 	// Execute the DoList.  Events must be executed in the same order on all
@@ -3799,14 +3491,13 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 			// If this event was from the currently-executing player ID, and it's
 			// time to execute it, execute it.
 			//..................................................................
-			if (DoList[j].ID == hptr->HeapID && Frame >= DoList[j].Frame &&
-				!DoList[j].IsExecuted) {
+			if (DoList[j].ID == hptr->HeapID && NetTiming::Event_Is_Due(DoList[j].Frame, DoList[j].IsExecuted, Frame)) {
 
 				//...............................................................
 				// Error if it's too late to execute this packet!
 				// (Hack: disable this check for solo or skirmish mode.)
 				//...............................................................
-				if (Frame > DoList[j].Frame && DoList[j].Type !=
+				if (DoList[j].Frame <= previous_execution_frame && DoList[j].Type !=
 					EventClass::FRAMEINFO && Session.Type != GAME_NORMAL &&
 					Session.Type != GAME_SKIRMISH) {
 					Dump_Packet_Too_Late_Stuff(&DoList[j]);
@@ -3816,146 +3507,7 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 					return(0);
 				}
 
-				//...............................................................
-				// Only execute EXIT & OPTIONS commands if they're from myself.
-				//...............................................................
-				if (DoList[j].Type==EventClass::EXIT ||
-						DoList[j].Type==EventClass::OPTIONS ||
-						DoList[j].Type==EventClass::PAGEUSER) {
-
-					if (DoList[j].Type==EventClass::EXIT) {
-						int house_count = Houses.Count();
-						/*
-						**	Flag that this house lost because it quit.
-						*/
-						HousesType quithouse = HOUSE_NONE;
-						HouseClass *quithptr = NULL;
-
-						for (int player = 0; player < house_count ; player++) {
-							quithouse = (HousesType)(player);
-							quithptr = Houses[quithouse];
-							if (!quithptr) {
-								continue;
-							}
-							if (quithptr->HeapID == DoList[j].ID) {
-								quithptr->IsGiverUpper = true;
-								break;
-							}
-						}
-
-						/*
-						**	Send the game statistics packet now since the game is effectivly over
-						*/
-						if (CountAliveTeams(quithptr) == 1 &&
-								Session.Type == GAME_INTERNET &&
-								!GameStatisticsPacketSent) {
-							Session.SawGameCompletion = true;
-							Register_Game_End_Time();
-							Send_Statistics_Packet();		// Event - player aborted, and there were only 2 left.
-						}
-						if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent && PlayerPtr != NULL && PlayerPtr == quithptr) {
-							DebugString("Sending game results because I quit, but didn't see completion");
-							Send_Statistics_Packet();
-						}
-					}
-
-					if (Debug_Print_Events) {
-						if (DoList[j].Type==EventClass::EXIT) {
-							DebugString("Exit Event: ID:%d (%s),  Event Frame:%d,  My Frame:%d\n",
-								DoList[j].ID,
-								Houses[(HousesType)(DoList[j].ID)]->IniName.c_str(),
-								DoList[j].Frame,
-								Frame);
-						}
-					}
-
-					if (DoList[j].ID == PlayerPtr->HeapID) {
-						DoList[j].Execute();
-					} else if (DoList[j].Type==EventClass::EXIT) {
-					//............................................................
-					// If this EXIT event isn't from myself, destroy the connection
-					//	for that player.  The HousesType for this event is the
-					// connection ID.
-					//............................................................
-						if ((Session.Type == GAME_IPX ||
-							Session.Type == GAME_INTERNET) && net) {
-							index = net->Connection_Index (house);
-							if (index != -1) {
-								for (k = index; k < net->Num_Connections() - 1; k++) {
-									their[k] = their[k+1];
-								}
-								Destroy_Connection(house,0);
-							}
-						}
-						//
-						// Special case for recording playback: turn the house over
-						// to the computer.
-						//
-						if (Session.Play && DoList[j].Type==EventClass::EXIT) {
-							hptr->IsHuman = false;
-							hptr->IQ = Rule->MaxIQ;
-							hptr->Computer_Paranoid();
-							hptr->IniName = Fetch_String(TXT_COMPUTER);
-							DebugString("Removing a player %s:%d\n", __FILE__, __LINE__);
-							Session.NumPlayers--;
-						}
-					}
-				}
-
-				//...............................................................
-				// For a FRAMEINFO event, check the CRC value.
-				//...............................................................
-				else if (DoList[j].Type == EventClass::FRAMEINFO) {
-					//............................................................
-					// Skip the CRC check if we're less than 32 frames into the game;
-					// this will prevent a newly-loaded game from instantly
-					// going out of sync, if the games were saved at different
-					// frame numbers.
-					//............................................................
-					if (!skip_crc || *skip_crc == 0) {
-						check_crc = 1;
-					}
-					else {
-						check_crc = 0;
-					}
-					if (check_crc
-						&& DoList[j].Frame == Frame
-						&& DoList[j].Data.FrameInfo.Delay < ARRAY_SIZE(CRC)) {
-						index = ((DoList[j].Frame - DoList[j].Data.FrameInfo.Delay) &
-							ARRAY_SIZE(CRC)-1);
-						if (CRC[index] != DoList[j].Data.FrameInfo.CRC) {
-							Print_CRCs(&DoList[j]);
-							Session.Suspended++;
-							if (WWMessageBox().Process (TXT_OUT_OF_SYNC,
-								TXT_CONTINUE, TXT_STOP) == 0) {
-								Session.Suspended--;
-								if ((Session.Type == GAME_IPX ||
-									Session.Type == GAME_INTERNET) && net) {
-									while (net->Num_Connections()) {
-										Destroy_Connection (net->Connection_ID(0), -1);
-									}
-								}
-								Map.Flag_To_Redraw(GS_REDRAW_ALL);
-							}
-							else {
-								Session.Suspended--;
-								return(0);
-							}
-							return(1);
-						}
-					}
-				}
-				//...............................................................
-				// Execute other commands
-				//...............................................................
-				else {
-					DoList[j].Execute();
-				}
-
-				//...............................................................
-				// Mark this event as executed.
-				//...............................................................
-				DoList[j].IsExecuted = 1;
+				Execute_Queued_Event(DoList[j], house, net, their);
 			}
 		}
 	}
@@ -4006,200 +3558,6 @@ static void Clean_DoList(ConnManClass *net)
 	}
 
 }	// end of Clean_DoList
-
-
-/***************************************************************************
- * Queue_Record -- Records the DoList to disk                              *
- *                                                                         *
- * This routine just saves any events in the DoList to disk; we can later  *
- * "play back" the recording just be pulling events from disk rather than  *
- * from the network!                                                       *
- *                                                                         *
- * INPUT:                                                                  *
- *      none.                                                              *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none.                                                              *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   08/14/1995 BRR : Created.                                             *
- *=========================================================================*/
-static void Queue_Record(void)
-{
-	if (Frame == 0 && Session.Type != GAME_NORMAL) return;
-
-	int i,j;
-
-	//------------------------------------------------------------------------
-	//	Compute # of events to save this frame
-	//------------------------------------------------------------------------
-	j = 0;
-	for (i = 0; i < (int)DoList.size(); i++) {
-		if (Frame == DoList[i].Frame && !DoList[i].IsExecuted) {
-			j++;
-		}
-	}
-
-	//------------------------------------------------------------------------
-	//	Save the # of events, then all events.
-	//------------------------------------------------------------------------
-	Session.RecordFile.Write (&j,sizeof(j));
-	for (i = 0; i < (int)DoList.size(); i++) {
-		if (Frame == DoList[i].Frame && !DoList[i].IsExecuted) {
-			Session.RecordFile.Write (&DoList[i],sizeof (EventClass));
-			j--;
-		}
-	}
-
-}	/* end of Queue_Record */
-
-
-/***************************************************************************
- * Queue_Playback -- plays back queue entries from a record file           *
- *                                                                         *
- * This routine reads events from disk, putting them into the DoList;      *
- * it then executes the DoList just like the network version does.  The    *
- * result is that the game "plays back" like a recording.                  *
- *                                                                         *
- * This routine detects mouse motion and stops playback, so it can work    *
- * like an "attract" mode, showing a demo of the game itself.              *
- *                                                                         *
- * INPUT:                                                                  *
- *      none.                                                              *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none.                                                              *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none.                                                              *
- *                                                                         *
- * HISTORY:                                                                *
- *   05/15/1995 BRR : Created.                                             *
- *=========================================================================*/
-static void Queue_Playback(void)
-{
-	int numevents;
-	EventClass event;
-	int i;
-	int ok;
-	static int mx,my;
-	int max_houses;
-	HousesType base_house;
-	int key;
-	int testframe;
-
-	//------------------------------------------------------------------------
-	// If the user hits ESC, stop the playback
-	//------------------------------------------------------------------------
-	if (Keyboard->Check()) {
-		key = Keyboard->Get();
-		if (key == KA_ESC || Session.Attract) {
-			GameActive = 0;
-			return;
-		}
-	}
-
-	//------------------------------------------------------------------------
-	// If we're in "Attract" mode, and the user moves the mouse, stop the
-	// playback.
-	//------------------------------------------------------------------------
-	if (Session.Attract && Frame > 0 &&
-		(mx != Get_Mouse_X() || my != Get_Mouse_Y())) {
-		GameActive = 0;
-		return;
-	}
-	mx = Get_Mouse_X();
-	my = Get_Mouse_Y();
-
-	//------------------------------------------------------------------------
-	// Compute the Game's CRC
-	//------------------------------------------------------------------------
-	Compute_Game_CRC();
-	CRC[Frame & (ARRAY_SIZE(CRC) - 1)] = GameCRC;
-
-	//------------------------------------------------------------------------
-	// If we've reached the CRC print frame, do so & exit
-	//------------------------------------------------------------------------
-	if (Frame >= Session.TrapPrintCRC) {
-		Print_CRCs(NULL);
-		Emergency_Exit();
-		exit(0);
-	}
-
-	//------------------------------------------------------------------------
-	// Don't read anything the first time through (since the Queue_AI_Network
-	//	routine didn't write anything the first time through); do this after the
-	// CRC is computed, since we'll still need a CRC for Frame 0.
-	//------------------------------------------------------------------------
-	if (Frame==0 && Session.Type!=GAME_NORMAL) {
-		return;
-	}
-
-	//------------------------------------------------------------------------
-	// Only process every 'FrameSendRate' frames
-	//------------------------------------------------------------------------
-	testframe = ((Frame + (Session.FrameSendRate - 1)) /
-		Session.FrameSendRate) * Session.FrameSendRate;
-	if ( (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) &&
-		Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-		if (Frame != testframe) {
-			return;
-		}
-	}
-
-	//------------------------------------------------------------------------
-	// Read the DoList from disk
-	//------------------------------------------------------------------------
-	ok = 1;
-	if (Session.RecordFile.Read (&numevents, sizeof(numevents)) ==
-		sizeof(numevents)) {
-		for (i = 0; i < numevents; i++) {
-			if (Session.RecordFile.Read (&event, sizeof(EventClass)) ==
-				sizeof(EventClass)) {
-				event.IsExecuted = 0;
-				DoList.push_back(event);
-			}
-			else {
-				ok = 0;
-				break;
-			}
-		}
-	}
-	else {
-		ok = 0;
-	}
-
-	if (!ok) {
-		GameActive = 0;
-		return;
-	}
-
-
-	//------------------------------------------------------------------------
-	// Execute the DoList; if an error occurs, bail out.
-	//------------------------------------------------------------------------
-	if (Session.Type == GAME_NORMAL) {
-		max_houses = 1;
-		base_house = PlayerPtr->Class->House;
-	}
-	else {
-		max_houses = Session.MaxPlayers;
-		base_house = HOUSE_FIRST;
-	}
-	if (!Execute_DoList(max_houses, base_house, NULL, NULL, NULL)) {
-		GameActive = 0;
-		return;
-	}
-
-	//------------------------------------------------------------------------
-	// Clean out the DoList
-	//------------------------------------------------------------------------
-	Clean_DoList(NULL);
-
-}	/* end of Queue_Playback */
 
 
 /***************************************************************************
@@ -4257,9 +3615,6 @@ static void Compute_Game_CRC(void)
 	for (i = 0; i < LAYER_COUNT; i++) {
 		for (j = 0; j < Map.Layer[i].Count(); j++) {
 			objp = Map.Layer[i][j];
-			if (objp->RTTI == RTTI_ANIM && objp->Fetch_ID() == -2) {
-				continue;
-			}
 			Add_CRC (&GameCRC, (int)objp->PositionCoord.As_Int() + (int)objp->RTTI);
 		}
 	}
@@ -4269,16 +3624,15 @@ static void Compute_Game_CRC(void)
 	//------------------------------------------------------------------------
 	for (i = 0; i < Logic.Count(); i++) {
 		objp = Logic[i];
-		if (objp->RTTI == RTTI_ANIM && objp->Fetch_ID() == -2) {
-			continue;
-		}
 		Add_CRC (&GameCRC, (int)objp->PositionCoord.As_Int() + (int)objp->RTTI);
 	}
 
 	//------------------------------------------------------------------------
-	//	A random #
+	//	The synchronized generator's position and next value. Drawing here
+	// would make the random sequence depend on whether the checksum runs.
 	//------------------------------------------------------------------------
-	Add_CRC(&GameCRC, Scen->RandomNumber);
+	Add_CRC(&GameCRC, (unsigned int)Scen->RandomNumber.Index_1());
+	Add_CRC(&GameCRC, (unsigned int)Scen->RandomNumber.Peek());
 
 }	/* end of Compute_Game_CRC */
 
@@ -4315,703 +3669,6 @@ void Add_CRC(unsigned int *crc, unsigned int val)
 	(*crc) += hibit;
 
 }	/* end of Add_CRC */
-
-/***************************************************************************
- * Print_CRCs -- Prints a data file for finding Sync Bugs                  *
- *                                                                         *
- * INPUT:                                                                  *
- *      ev -- event to display                                             *
- *                                                                         *
- * OUTPUT:                                                                 *
- *      none                                                               *
- *                                                                         *
- * WARNINGS:                                                               *
- *      none                                                               *
- *                                                                         *
- * HISTORY:                                                                *
- *   05/09/1995 BRR : Created.                                             *
- *=========================================================================*/
-static void Print_CRCs(EventClass *ev)
-{
-	static char _NO_NAME [] = "None";
-
-	int i,j;
-	InfantryClass *infp;
-	UnitClass *unitp;
-	BuildingClass *bldgp;
-	AircraftClass *airp;
-	ObjectClass *objp;
-	FILE *fp;
-	HouseClass *housep;
-	HousesType house;
-
-	char filename[512];
-	sprintf(filename, "SYNC%01d.TXT", PlayerPtr->HeapID);
-	DebugString("Writing sync data to file %s\n", filename);
-
-	Mono_Clear_Screen();
-	Mono_Set_Cursor (0,0);
-
-	fp = fopen(filename,"wt");
-	if (fp==NULL) {
-		DWORD const error = GetLastError();
-		DebugString("Error - failed to open sync file for writing. Error code %d - %s\n", error, Last_Error_Text(error));
-		return;
-	}
-
-	fprintf(fp, "TS Sync\n");
-
-	fprintf(fp, "\nVersion %s\n", Version_Name());
-	fprintf(fp, "Internal Version %s\n", VerNum.Version_Name());
-
-	fprintf(fp, "Release Build: %s - %s\r\n", OPENTS_BUILD_DESCRIPTION, OPENTS_COMMIT_DATE);
-
-	int cpu_type = PROC_PENTIUM_PRO;
-	bool mmx = false;
-	char vendor[32];
-	vendor[0] = '\0';
-	Get_CPU_Type(cpu_type, mmx, vendor, sizeof(vendor) - 1);
-	fprintf(fp, "CPU vendor: %s\r\n", vendor);
-
-	fprintf(fp, "Frames: %d\n", Frame);
-
-	fprintf(fp, "Average FPS: %d\n", SecondsPassed != 0 ? TotalFrames / SecondsPassed : 0);
-	fprintf(fp, "Max MaxAhead: %d\n", Session.MaxMaxAhead);
-	fprintf(fp, "Latency setting: %d\n", Session.LatencyFudge);
-	fprintf(fp, "Game speed setting: %d\n", Options.GameSpeed);
-	fprintf(fp, "FrameSendRate: %d\n", Session.FrameSendRate);
-
-	if (PacketTransport != NULL) {
-		for (i = 0; i < PacketTransport->Get_Num_Local_Addresses(); i++) {
-			unsigned char *addr = PacketTransport->Get_Local_Address(i);
-			if (addr != NULL) {
-				unsigned int a = *(unsigned int *)addr;
-				fprintf(fp, "Local address: %d.%d.%d.%d\n", (a) & 0xFF, (a >> 8) & 0xFF, (a >> 16) & 0xFF, (a >> 24) & 0xFF);
-			}
-		}
-	}
-
-	for (i = 0; i < MAX_PLAYERS; i++) {
-		MPStatsType *stat = &Session.ConnectionStats[i];
-		if (*stat->Name != '\0') {
-			fprintf(fp, "\nName: %s\n", stat->Name);
-			fprintf(fp, "Address: %s\n", stat->Address.As_String());
-			fprintf(fp, "Max avg round trip: %d\n", stat->MaxAvgRoundTrip);
-			fprintf(fp, "Max round trip: %d\n", stat->MaxRoundTrip);
-			fprintf(fp, "Resends: %d\n", stat->Resends);
-			fprintf(fp, "Frame sync stalls: %d\n", stat->FrameSyncStalls);
-			fprintf(fp, "Command cound stalls: %d\n", stat->CommandCountStalls);
-			fprintf(fp, "Lost: %d\n", stat->Lost);
-			fprintf(fp, "Percent lost: %d\n", stat->PercentLost);
-		}
-	}
-
-	for (i = 0; i < ARRAY_SIZE(CRC); i++) {
-		fprintf(fp,"CRC[%d]=%x\n",i,CRC[i]);
-	}
-
-	//
-	// Houses
-	//
-	for (house = HOUSE_FIRST; house < Houses.Count(); house++) {
-		GameCRC = 0;
-		housep = Houses[house];
-		fprintf(fp,"%s: IsHuman:%d  Color:%s  ID:%d  HouseType:%s\n",
-			(const char *)housep->IniName,
-			housep->IsHuman,
-			ColorSchemes[housep->Class->Scheme]->Name,
-			housep->HeapID,
-			HouseTypes[housep->Class->HeapID]->Name());
-		//Add_CRC (&GameCRC, (int)housep->Credits + (int)housep->Power +
-		//	(int)housep->Drain);
-		Mono_Printf("House %s:%x\n",housep->Class->Name(),GameCRC);
-	}
-
-	//
-	// Infantry
-	//
-	for (house = HOUSE_FIRST; house < Houses.Count(); house++) {
-		housep = Houses[house];
-		GameCRC = 0;
-		fprintf(fp,"-------------------- %s Infantry -------------------\n",
-			housep->Class->Name());
-		for (i = 0; i < Infantry.Count(); i++) {
-			infp = (InfantryClass *)Infantry[i];
-			if (infp->House==housep) {
-				Add_CRC (&GameCRC, (int)infp->PositionCoord.As_Int() + (int)infp->PrimaryFacing.Current().As_Dir256());
-
-				int tarcom_index = 0;
-				const char *tarcom_name = _NO_NAME;
-				AbstractClass *tarcom = infp->TarCom;
-				if (tarcom != NULL) {
-					if (tarcom->Is_Techno()) {
-						tarcom_index = tarcom->Fetch_Heap_ID();
-					} else if (tarcom->RTTI == RTTI_CELL) {
-						CellClass *cptr = (CellClass *)tarcom;
-						tarcom_index = cptr->CellID.X | cptr->CellID.Y << 16;
-					}
-					tarcom_name = Name_From_RTTI(tarcom->RTTI);
-				}
-
-				int navcom_index = 0;
-				const char *navcom_name = _NO_NAME;
-				AbstractClass *navcom = infp->NavCom;
-				if (navcom != NULL) {
-					if (navcom->Is_Techno()) {
-						navcom_index = navcom->Fetch_Heap_ID();
-					} else if (navcom->RTTI == RTTI_CELL) {
-						CellClass *cptr = (CellClass *)navcom;
-						navcom_index = cptr->CellID.X | cptr->CellID.Y << 16;
-					}
-					navcom_name = Name_From_RTTI(navcom->RTTI);
-				}
-
-				fprintf(fp,"COORD:%x   Facing:%d   Mission:%d   Type:%d(%s)   Tgt:%s(%d) Speed:%d NavCom:%s(%d)\n",
-					infp->PositionCoord.As_Int(),(int)infp->PrimaryFacing.Current().As_Dir256(),infp->Get_Mission(),
-					infp->Class->HeapID, infp->Class->Name(), tarcom_name, tarcom_index, int(infp->Speed * (MPH_LIGHT_SPEED + 1.0)), navcom_name, navcom_index);
-			}
-		}
-		Mono_Printf("%s Infantry:%x\n",housep->Class->Name(),GameCRC);
-	}
-
-	//
-	// Units
-	//
-	for (house = HOUSE_FIRST; house < Houses.Count(); house++) {
-		housep = Houses[house];
-		GameCRC = 0;
-		fprintf(fp,"-------------------- %s Units -------------------\n",
-			housep->Class->Name());
-		for (i = 0; i < Units.Count(); i++) {
-			unitp = (UnitClass *)Units[i];
-			if (unitp->House==housep) {
-				Add_CRC (&GameCRC, (int)unitp->PositionCoord.As_Int() + (int)unitp->PrimaryFacing.Current().As_Dir256() +
-					(int)unitp->SecondaryFacing.Current().As_Dir256());
-
-				int tarcom_index = 0;
-				const char *tarcom_name = _NO_NAME;
-				AbstractClass *tarcom = unitp->TarCom;
-				if (tarcom != NULL) {
-					if (tarcom->Is_Techno()) {
-						tarcom_index = tarcom->Fetch_Heap_ID();
-					} else if (tarcom->RTTI == RTTI_CELL) {
-						CellClass *cptr = (CellClass *)tarcom;
-						tarcom_index = cptr->CellID.X | cptr->CellID.Y << 16;
-					}
-					tarcom_name = Name_From_RTTI(tarcom->RTTI);
-				}
-
-				int navcom_index = 0;
-				const char *navcom_name = _NO_NAME;
-				AbstractClass *navcom = unitp->NavCom;
-				if (navcom != NULL) {
-					if (navcom->Is_Techno()) {
-						navcom_index = navcom->Fetch_Heap_ID();
-					} else if (navcom->RTTI == RTTI_CELL) {
-						CellClass *cptr = (CellClass *)navcom;
-						navcom_index = cptr->CellID.X | cptr->CellID.Y << 16;
-					}
-					navcom_name = Name_From_RTTI(navcom->RTTI);
-				}
-				fprintf(fp,"COORD:%x   Facing:%d   Facing2:%d   Mission:%d   Type:%d(%s)   Tgt:%s(%d)  NavCom:%s(%d)   TrkNum:%d TrkInd:%d SpdAc:%d\n",
-					unitp->PositionCoord.As_Int(),(int)unitp->PrimaryFacing.Current().As_Dir256(),(int)unitp->SecondaryFacing.Current().As_Dir256(),unitp->Get_Mission(),
-					unitp->Class->HeapID, unitp->Class->Name(), tarcom_name, tarcom_index, navcom_name, navcom_index,
-					unitp->Locomotion->Get_Track_Number(), unitp->Locomotion->Get_Track_Index(), unitp->Locomotion->Get_Speed_Accum());
-			}
-		}
-		Mono_Printf("%s Units:%x\n",housep->Class->Name(),GameCRC);
-	}
-
-	//
-	// Buildings
-	//
-	for (house = HOUSE_FIRST; house < Houses.Count(); house++) {
-		housep = Houses[house];
-		GameCRC = 0;
-		fprintf(fp,"-------------------- %s Buildings -------------------\n",
-			housep->Class->Name());
-		for (i = 0; i < Buildings.Count(); i++) {
-			bldgp = (BuildingClass *)Buildings[i];
-			if (bldgp->House==housep) {
-				Add_CRC (&GameCRC, (int)bldgp->PositionCoord.As_Int() + (int)bldgp->PrimaryFacing.Current().As_Dir256());
-				fprintf(fp,"COORD:%x   Facing:%d   Mission:%d   Type:%d(%s)   Tgt:%x\n",
-					bldgp->PositionCoord.As_Int(),(int)bldgp->PrimaryFacing.Current().As_Dir256(),bldgp->Get_Mission(),
-					bldgp->Class->HeapID, bldgp->Class->Name(), TargetClass(bldgp).Encode());
-			}
-		}
-		Mono_Printf("%s Buildings:%x\n",housep->Class->Name(),GameCRC);
-	}
-
-
-	/// Aircraft
-	for (house = HOUSE_FIRST; house < Houses.Count(); house++) {
-		housep = Houses[house];
-		GameCRC = 0;
-		fprintf(fp,"-------------------- %s Aircraft -------------------\n",
-			housep->Class->Name());
-		for (i = 0; i < Aircraft.Count(); i++) {
-			airp = (AircraftClass *)Aircraft[i];
-			if (airp->House==housep) {
-				Add_CRC (&GameCRC, (int)airp->PositionCoord.As_Int() + (int)airp->PrimaryFacing.Current().As_Dir256());
-				fprintf(fp,"COORD:%x   Facing:%d   Mission:%d   Type:%d(%s)   Tgt:%x\n",
-					airp->PositionCoord.As_Int(),(int)airp->PrimaryFacing.Current().As_Dir256(),airp->Get_Mission(),
-					airp->Class->HeapID, airp->Class->Name(), TargetClass(airp).Encode());
-			}
-		}
-		Mono_Printf("%s Buildings:%x\n",housep->Class->Name(),GameCRC);
-	}
-
-	#if 0
-	//
-	// Animations
-	//
-	AnimClass *animp;
-		fprintf(fp,"-------------------- Animations -------------------\n");
-	for (i = 0; i < Anims.Count(); i++) {
-		animp = (AnimClass *)Anims[i];
-		fprintf(fp,"Target:%x OwnerHouse:%d Loops:%d\n",
-			animp->xObject,
-			animp->OwnerHouse,
-			animp->Loops);
-	}
-	#endif
-
-	//------------------------------------------------------------------------
-	// Map Layers
-	//------------------------------------------------------------------------
-	GameCRC = 0;
-	for (i = 0; i < LAYER_COUNT; i++) {
-		fprintf(fp,">>>> MAP LAYER %d <<<<\n",i);
-		for (j = 0; j < Map.Layer[i].Count(); j++) {
-			objp = Map.Layer[i][j];
-			if (objp->RTTI != RTTI_ANIM || objp->Fetch_ID() != -2) {
-				Add_CRC (&GameCRC, (int)objp->PositionCoord.As_Int() + (int)objp->RTTI);
-				fprintf(fp,"Object %d: %x ",j,objp->PositionCoord.As_Int());
-				if (objp->RTTI != RTTI_WAVE && objp->RTTI != RTTI_LIGHT) {
-					fprintf(fp,"%s\t(Type:%d(%s)) ",
-						Name_From_RTTI(objp->RTTI),
-						((ObjectClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-						(const char *)((ObjectClass *)objp)->Class_Of()->IniName);
-				} else {
-					fprintf(fp,"%s\t(Type:%d) ",
-						Name_From_RTTI(objp->RTTI),
-						0);
-				}
-				housep = objp->Owner_HouseClass();
-				if (housep!=NULL) {
-					fprintf(fp,"Owner: %s\n",housep->Class->Name());
-				}
-				else {
-					fprintf(fp,"Owner: NONE\n");
-				}
-			}
-		}
-	}
-	Mono_Printf("Map Layers:%x  \n",GameCRC);
-
-	//------------------------------------------------------------------------
-	// Logic Layers
-	//------------------------------------------------------------------------
-	GameCRC = 0;
-	fprintf(fp,">>>> LOGIC LAYER <<<<\n");
-	for (i = 0; i < Logic.Count(); i++) {
-		objp = Logic[i];
-		if (objp->RTTI != RTTI_ANIM || objp->Fetch_ID() != -2) {
-			Add_CRC (&GameCRC, (int)objp->PositionCoord.As_Int() + (int)objp->RTTI);
-			fprintf(fp,"Object %d: %x ",i,objp->PositionCoord.As_Int());
-
-			if (objp->RTTI == RTTI_AIRCRAFT)
-				fprintf(fp,"Aircraft  (Type:%d(%s)) ",
-					((AircraftClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((AircraftClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_ANIM)
-				fprintf(fp,"Anim      (Type:%d(%s)) ",
-					((AnimClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((AnimClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_BUILDING)
-				fprintf(fp,"Building  (Type:%d(%s)) ",
-					((BuildingClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((BuildingClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_BULLET)
-				fprintf(fp,"Bullet    (Type:%d(%s)) ",
-					((BulletClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((BulletClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_INFANTRY)
-				fprintf(fp,"Infantry  (Type:%d(%s)) ",
-					((InfantryClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((InfantryClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_OVERLAY)
-				fprintf(fp,"Overlay   (Type:%d(%s)) ",
-					((OverlayClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((OverlayClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_SMUDGE)
-				fprintf(fp,"Smudge    (Type:%d(%s)) ",
-					((SmudgeClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((SmudgeClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_TERRAIN)
-				fprintf(fp,"Terrain   (Type:%d(%s)) ",
-					((TerrainClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((TerrainClass *)objp)->Class_Of()->IniName);
-			else if (objp->RTTI == RTTI_UNIT)
-				fprintf(fp,"Unit      (Type:%d(%s)) ",
-					((UnitClass *)objp)->Class_Of()->Fetch_Heap_ID(),
-					(const char *)((UnitClass *)objp)->Class_Of()->IniName);
-
-			housep = objp->Owner_HouseClass();
-			if (housep!=NULL) {
-				fprintf(fp,"Owner: %s\n",housep->Class->Name());
-			}
-			else {
-				fprintf(fp,"Owner: NONE\n");
-			}
-		}
-	}
-	Mono_Printf("Logic:%x  \n",GameCRC);
-
-	//------------------------------------------------------------------------
-	//	Random # generator, frame #
-	//------------------------------------------------------------------------
-	int rnd = Scen->RandomNumber();
-	Mono_Printf("Random Number:%x  \n", rnd);
-	fprintf(fp,"\nRandom Number:%d\n",rnd);
-
-	Mono_Printf("My Frame:%d  \n",Frame);
-	fprintf(fp,"My Frame:%d\n",Frame);
-
-	CRCEngine *crc = NULL;
-
-	if (ev) {
-		fprintf(fp,"Offending event:\n");
-		fprintf(fp,"Type:         %d\n",ev->Type);
-		fprintf(fp,"Frame:        %d\n",ev->Frame);
-		fprintf(fp,"ID:           %x\n",ev->ID);
-		fprintf(fp,"CRC:          %x\n",ev->Data.FrameInfo.CRC);
-		fprintf(fp,"CommandCount: %d\n",ev->Data.FrameInfo.CommandCount);
-		fprintf(fp,"Delay:        %d\n",ev->Data.FrameInfo.Delay);
-	}
-
-	CRCEngine *c;
-	c = new CRCEngine;
-	if (c) {
-		crc = c;
-	}
-
-	#define CRC_OBJECTS(_vector_) \
-	for (j = 0; j < _vector_.Count(); j++) { \
-		_vector_[j]->Compute_CRC(*crc); \
-		fprintf(fp, "%05d      %08x\n", j, (*crc)()); \
-	}
-
-	fprintf(fp, "\n\n*************** House Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	CRC_OBJECTS(HouseTypes);
-
-	fprintf(fp, "\n\n*************** House CRCs*******************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Houses);
-
-	fprintf(fp, "\n\n*************** Unit Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(UnitTypes);
-
-	fprintf(fp, "\n\n*************** Unit CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Units);
-
-	fprintf(fp, "\n\n*************** Infantry Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(InfantryTypes);
-
-	fprintf(fp, "\n\n*************** Infantry CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Infantry);
-
-	fprintf(fp, "\n\n*************** BuildingType CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(BuildingTypes);
-
-	fprintf(fp, "\n\n*************** Building CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Buildings);
-
-	fprintf(fp, "\n\n*************** Aircraft Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(AircraftTypes);
-
-	fprintf(fp, "\n\n*************** Aircraft CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Aircraft);
-
-	fprintf(fp, "\n\n*************** Anim CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	for (j = 0; j < Anims.Count(); j++) {
-		AnimClass *anim = Anims[j];
-		if (anim->Fetch_ID() != -2) {
-			anim->Compute_CRC(*crc);
-			fprintf(fp, "%05d      %08x\n", j, (*crc)());
-		}
-	}
-
-	fprintf(fp, "\n\n*************** Anim Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(AnimTypes);
-
-	fprintf(fp, "\n\n*************** Task Force CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(TaskForces);
-
-	fprintf(fp, "\n\n*************** Team Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(TeamTypes);
-
-	fprintf(fp, "\n\n*************** Team CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Teams);
-
-	fprintf(fp, "\n\n*************** Script Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(ScriptTypes);
-
-	fprintf(fp, "\n\n*************** Script CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Scripts);
-
-	fprintf(fp, "\n\n*************** Tag Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(TagTypes);
-
-	fprintf(fp, "\n\n*************** Tag CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Tags);
-
-	fprintf(fp, "\n\n*************** Trigger Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(TriggerTypes);
-
-	fprintf(fp, "\n\n*************** Trigger CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Triggers);
-
-	fprintf(fp, "\n\n*************** Action CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Actions);
-
-	fprintf(fp, "\n\n*************** Event CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Events);
-
-	fprintf(fp, "\n\n*************** Factory CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Factories);
-
-	fprintf(fp, "\n\n*************** Voxel Anim Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(VoxelAnimTypes);
-
-	fprintf(fp, "\n\n*************** Voxel Anim CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(VoxelAnims);
-
-	fprintf(fp, "\n\n*************** Warhead CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Warheads);
-
-	fprintf(fp, "\n\n*************** Weapon CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Weapons);
-
-	fprintf(fp, "\n\n*************** Particle Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(ParticleTypes);
-
-	fprintf(fp, "\n\n*************** Particle CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Particles);
-
-	fprintf(fp, "\n\n*************** Particle System CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(ParticleSystems);
-
-	fprintf(fp, "\n\n*************** Particle System Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(ParticleSystemTypes);
-
-	fprintf(fp, "\n\n*************** Bullet Type's**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(BulletTypes);
-
-	fprintf(fp, "\n\n*************** Bullet CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Bullets);
-
-	fprintf(fp, "\n\n*************** Waypoint Path CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(WaypointPaths);
-
-	fprintf(fp, "\n\n*************** Smudge Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(SmudgeTypes);
-
-	fprintf(fp, "\n\n*************** Overlay Type CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(OverlayTypes);
-
-	fprintf(fp, "\n\n*************** Light Source CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(LightSources);
-
-	fprintf(fp, "\n\n*************** Building Light CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(BuildingLights);
-
-	fprintf(fp, "\n\n*************** Tube CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Tubes);
-
-	fprintf(fp, "\n\n*************** Sides CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Sides);
-
-	fprintf(fp, "\n\n*************** Tiberium CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(Tiberiums);
-
-	fprintf(fp, "\n\n*************** Em Pulse CRCs**************\n\n");
-	fprintf(fp, "Index     CRC\n");
-	fprintf(fp, "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n");
-	delete crc;
-	crc = new CRCEngine;
-	CRC_OBJECTS(EMPulseClass::EMPulses);
-
-	delete crc;
-
-	fclose(fp);
-
-}	/* end of Print_CRCs */
 
 
 /***************************************************************************

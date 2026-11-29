@@ -54,13 +54,13 @@
 #include "globals.h"
 #include "goptions.h"
 #include "gscreen.h"
-#include "language\language.h"
+#include "language/language.h"
 #include "misc.h"
 #include "ownrdraw.h"
 #include "scheme.h"
 #include "theme.h"
+#include "utf8.h"
 #include "vector.h"
-#include "windlg.h"
 
 #include "color.hh"
 #include "dialog.hh"
@@ -188,9 +188,9 @@ void EgoClass::Render(bool fresh)
 	if ((YPos < LogicalSurface->Get_Height() && YPos > LogicalSurface->Get_Height() - 52) || YPos >= -16 && YPos <= 32 || fresh) {
 		static HFONT font;
 		if (font == NULL) {
-			HDC dc = GetDC(MainWindow);
+			HDC dc = GetDC(NULL);
 			font = WS_Get_Font(dc, "Arial", 0, 16, 1);
-			ReleaseDC(MainWindow, dc);
+			ReleaseDC(NULL, dc);
 		}
 
 		Rect textrect(XPos, YPos, VideoModeWidth, 0);
@@ -310,6 +310,10 @@ void Show_Who_Was_Responsible (void)
 	EgoClass 		*ego;
 	TextPrintType 	flags;
 
+
+	int bom = (int)UTF8::BOM_Length(std::string_view(cptr, length));
+	cptr += bom;
+	length -= bom;
 
 	/*
 	**	Search through the text file and extract the strings, using each string to create

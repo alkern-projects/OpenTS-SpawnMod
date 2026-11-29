@@ -67,7 +67,7 @@ ADAPTER_UNITS = [
           "SetName": section_selectors.identifier("tile-set"),
           "section": section_selectors.identifier("tile-set"),
       }}),
-    ("mapgen.cpp", "MapSeedClass", ["Load_File", "Read_File"],
+    ("mapgen.cpp", "MapSeedClass", ["Read_INI", "Read_File"],
      {"file": "map seed file", "group": "random map generation",
       "section_vars": {
           "MAPSEED_SECTION": section_selectors.literal("MapSeed"),
@@ -100,8 +100,15 @@ ADAPTER_UNITS = [
       }}),
     ("startup.cpp", "Startup", [":WinMain"],
      {"file": "sun.ini", "group": "client settings"}),
-    ("wonline.cpp", "WOnline", [":Read_WOL_Settings"],
-     {"file": "sun.ini", "group": "online settings"}),
+    # Outside campaign the house holding a start position reads its own spawn house
+    # section, [Spawn1]..[Spawn8]; the section name is the house identifier.
+    ("scenario.cpp", "HouseClass", [":Read_Spawn_House_Allies"],
+     {"file": "map file", "group": "House (per-scenario)",
+      "section_vars": {
+          "hname": section_selectors.identifier("house"),
+      }}),
+    ("uicontrol.cpp", "UIControlsClass", ["Read_INI"],
+     {"file": "ui.ini", "group": "UI controls"}),
 ]
 
 

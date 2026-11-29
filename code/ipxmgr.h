@@ -146,7 +146,7 @@ class IPXManagerClass : public ConnManClass
 		enum TransportModeType {
 			TRANSPORT_NONE = 0,     // not configured; Init() will fail
 			TRANSPORT_LAN,          // broadcast onto the local network to find games
-			TRANSPORT_WOL,          // send to the addresses Westwood Online hands us
+			TRANSPORT_DIRECT,       // send to the addresses a lobby outside the game supplied
 			TRANSPORT_TUNNEL,       // send through a CnCNet tunnel server
 			TRANSPORT_DIRECT_PEERS  // send straight to a known set of peers
 		};
@@ -163,7 +163,7 @@ class IPXManagerClass : public ConnManClass
 		 * already in place and creates the one its mode needs; Shutdown() takes it down.
 		 */
 		void Configure_LAN(unsigned short port = 0);
-		void Configure_WOL();
+		void Configure_Direct();
 		void Configure_Tunnel(unsigned short local_id, unsigned long tunnel_ip, unsigned short tunnel_port);
 		void Configure_Direct_Peers(unsigned short listen_port);
 		void Add_Peer(const IPXAddressClass &address);
@@ -198,12 +198,12 @@ class IPXManagerClass : public ConnManClass
 		.....................................................................*/
 		int Send_Global_Message (void *buf, int buflen, int ack_req = 0,
 			IPXAddressClass *address = NULL);
-		int Get_Global_Message (void *buf, int *buflen, IPXAddressClass *address,
+		int Get_Global_Message (void *buf, int capacity, int *buflen, IPXAddressClass *address,
 			unsigned short *product_id);
 
 		virtual int Send_Private_Message (void *buf, int buflen,
 			int ack_req = 1, int conn_id = CONNECTION_NONE) override;
-		virtual int Get_Private_Message (void *buf, int *buflen, int *conn_id) override;
+		virtual int Get_Private_Message (void *buf, int capacity, int *buflen, int *conn_id) override;
 
 		/*.....................................................................
 		The main polling routine; should be called as often as possible.
@@ -214,6 +214,7 @@ class IPXManagerClass : public ConnManClass
 		This routine reports which connection has an error on it.
 		.....................................................................*/
 		int Get_Bad_Connection(void);
+		int Receive_Discards(void) const { return(ReceiveDiscards); }
 
 		/*.....................................................................
 		Queue utility routines.  The application can determine how many
@@ -229,6 +230,8 @@ class IPXManagerClass : public ConnManClass
 		reset the response time for all queues.
 		.....................................................................*/
 		virtual unsigned int Response_Time(void) override;
+		virtual std::optional<NetTiming::Milliseconds> Worst_Local_Round_Trip_MS(void) const override;
+		virtual std::optional<NetTiming::Milliseconds> Round_Trip_MS(int id) const override;
 		unsigned int Global_Response_Time(void);
 		virtual void Reset_Response_Time(bool zero) override;
 
@@ -248,7 +251,7 @@ class IPXManagerClass : public ConnManClass
 
 		virtual void Mono_Debug_Print(int index, int refresh = 0);
 
-		void Multiplayer_Debug_Print(void);
+		void Multiplayer_Debug_Print(int top);
 
 	/*
 	--------------------------- Private Interface ----------------------------
@@ -304,6 +307,7 @@ class IPXManagerClass : public ConnManClass
 		.....................................................................*/
 		int SendOverflows;
 		int ReceiveOverflows;
+		int ReceiveDiscards;
 		int BadConnection;
 };
 

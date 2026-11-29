@@ -43,17 +43,7 @@
 #include <cstdio>
 #include <cstring>
 
-/*
-**	Prototypes for linkage to assembly module
-*/
-extern "C" {
-	bool __cdecl Detect_MMX_Availability (void);
-	bool __cdecl Detect_CMOV_Availability (void);
-
-	extern char CPUType;
-	extern char VendorID;
-}
-
+#include <intrin.h>
 
 /***********************************************************************************************
  * Get_CPU_Type -- Find out what kind of CPU we are running on                                 *
@@ -61,7 +51,6 @@ extern "C" {
  *                                                                                             *
  *                                                                                             *
  * INPUT:    int   - reference to cpu type                                                     *
- *           bool  - reference to mmx availability flag                                        *
  *           char* - ptr to buffer to receive chip vendor info                                 *
  *           int   - length of above buffer                                                    *
  *                                                                                             *
@@ -72,13 +61,51 @@ extern "C" {
  * HISTORY:                                                                                    *
  *    6/26/96 10:15AM ST : Created                                                             *
  *=============================================================================================*/
-void Get_CPU_Type(int & cpu_type, bool & mmx, char * vendor_id, int vendor_id_length)
+
+extern "C" {
+
+char CPUType = 0;
+
+/*
+ * Filled in by CPU_Id from CPUID leaf 0. The buffer holds the twelve vendor characters,
+ * the separating space the original wrote after them, and the terminator Get_CPU_Type
+ * copies up to.
+ */
+char VendorID[20] = "Not available";
+
+}
+
+
+/// <summary>
+/// Records the processor family in CPUType and the vendor in VendorID.
+/// </summary>
+void __cdecl CPU_Id(void)
 {
-	/*
-	**	Call the asm CPU detection code
-	*/
-	mmx = Detect_MMX_Availability();
-	Detect_CMOV_Availability();
+	int regs[4];
+
+	char cputype = 4;
+
+	__cpuid(regs, 0);
+	int const maxleaf = regs[0];
+
+	std::memcpy(&VendorID[0], &regs[1], 4);
+	std::memcpy(&VendorID[4], &regs[3], 4);
+	std::memcpy(&VendorID[8], &regs[2], 4);
+	VendorID[12] = ' ';
+	VendorID[13] = '\0';
+
+	if (maxleaf >= 1) {
+		__cpuid(regs, 1);
+		cputype = (char)((regs[0] & 0x0F00) >> 8);
+	}
+
+	CPUType = cputype;
+}
+
+
+void Get_CPU_Type(int & cpu_type, char * vendor_id, int vendor_id_length)
+{
+	CPU_Id();
 
 	/*
 	**	Return the promised results
@@ -86,7 +113,6 @@ void Get_CPU_Type(int & cpu_type, bool & mmx, char * vendor_id, int vendor_id_le
 	cpu_type = (int)CPUType;
 
 	if (vendor_id != NULL) {
-		char * vendor_ptr = &VendorID;
-		strncpy(vendor_id, vendor_ptr, vendor_id_length);
+		strncpy(vendor_id, VendorID, vendor_id_length);
 	}
 }

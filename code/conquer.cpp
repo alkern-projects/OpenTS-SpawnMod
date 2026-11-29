@@ -76,31 +76,44 @@
 #include "_theater.h"
 #include "_tooltip.h"
 #include "_wsproto.h"
-#include "cctooltip.h"
+#include "airctype.h"
+#include "autosave.h"
+#include "builtype.h"
+#include "chat.h"
 #include "data.h"
 #include "dbgprint.h"
-#include "dsaudio.h"
+#include "audio/audioengine.h"
+#include "desyncdlg.h"
+#include "gamedirs.h"
 #include "gamedlg.h"
 #include "globals.h"
 #include "houstype.h"
 #include "incdec.h"
+#include "infatype.h"
 #include "init.h"
-#include "internet.h"
+#include "ion.h"
 #include "ipxmgr.h"
 #include "keyboard.h"
-#include "language\language.h"
+#include "language/language.h"
+#include "launcher.h"
+#include "loaddlg.h"
 #include "logic.h"
 #include "mainloop.h"
+#include "msgbox.h"
 #include "movie.h"
+#include "movieskip.h"
 #include "mplayer.h"
 #include "msgloop.h"
 #include "netdlg.h"
 #include "netdlg2.h"
+#include "netglobal.h"
 #include "netshare.h"
 #include "progress.h"
 #include "queue.h"
 #include "rules.h"
+#include "savemgr.h"
 #include "scenario.h"
+#include "sdl/sdlwindow.h"
 #include "session.h"
 #include "sidebar.h"
 #include "sounddlg.h"
@@ -108,14 +121,18 @@
 #include "surface.h"
 #include "tactical.h"
 #include "theme.h"
+#include "ui/screens/diplomacy/uidiplomacy.h"
+#include "uitooltip.h"
+#include "unittype.h"
 #include "voc.h"
 #include "vox.h"
-#include "wolapi\wolapi.h"
-#include "wonline.h"
 #include "wsproto.h"
 
 #include "special.hh"
 
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -125,6 +142,8 @@
 #include <fcntl.h>
 #include <io.h>
 #include <share.h>
+#include <span>
+#include <thread>
 
 
 /****************************************
@@ -135,12 +154,6 @@ void Message_Input(KeyNumType &input);
 bool Map_Edit_Loop(void);
 
 void Print_MP_Stats(void);
-
-//
-// Special module globals for recording and playback
-//
-extern int TeamEvent;
-extern int TeamNumber;
 
 
 void conquer_noop(void)
@@ -196,6 +209,7 @@ void Ingame_Menu_Dialog(void)
 			}
 		}
 
+		UI_Diplomacy_Close();
 		Pause_Scenario();
 
 
@@ -219,6 +233,27 @@ void Ingame_Menu_Dialog(void)
 					SpecialDialog = SDLG_NONE;
 					break;
 
+				case SDLG_QUICKLOAD:
+					{
+						AutosaveClass::KindType kind = Session.Type == GAME_NORMAL ? AutosaveClass::KindType::Campaign : AutosaveClass::KindType::Skirmish;
+						if (LoadOptionsClass().Load_File(Quick_Save_File_Name(kind).c_str())) {
+							Keyboard->Clear();
+							IgnoreInput = Scen->IsInputLocked;
+							if (!MouseCursor->Is_Hidden() && Scen->IsInputLocked) {
+								Hide_Mouse();
+							} else if (MouseCursor->Is_Hidden() && !Scen->IsInputLocked) {
+								Show_Mouse();
+							}
+							Map.Flag_To_Redraw(GS_REDRAW_ALL);
+							SpecialDialog = SDLG_NONE;
+						} else {
+							// The scenario may already be gone, so the player is left in the options menu as a failed dialog load leaves them.
+							WWMessageBox().Process(TXT_ERROR_LOADING_GAME, TXT_OK, TXT_NONE, TXT_NONE);
+							SpecialDialog = SDLG_OPTIONS;
+						}
+					}
+					break;
+
 				case SDLG_SETTINGS:
 					GameControlsClass().Dialog();
 					if (SpecialDialog != SDLG_SETTINGS) {
@@ -232,6 +267,10 @@ void Ingame_Menu_Dialog(void)
 					SpecialDialog = SDLG_SETTINGS;
 					break;
 
+				case SDLG_LOAD:
+					SpecialDialog = SaveManager.Multiplayer_Load_Prompt() ? SDLG_NONE : SDLG_OPTIONS;
+					break;
+
 				case SDLG_KEYBOARD:
 					Options.Hotkey_Dialog();
 					SpecialDialog = SDLG_SETTINGS;
@@ -239,18 +278,12 @@ void Ingame_Menu_Dialog(void)
 
 				case SDLG_ABORT:
 					switch (Abort_Dialog()) {
-
-						/// cancel
-						case 1:
+						case UI_ABORT_QUIT:
 							Queue_Exit();
 							SpecialDialog = SDLG_NONE;
 							break;
 
-						case 2:
-							break;
-
-						// abort
-						case 3:
+						case UI_ABORT_RESTART:
 							if (Session.Type == GAME_NORMAL) {
 								PlayerRestarts = true;
 							} else {
@@ -259,6 +292,8 @@ void Ingame_Menu_Dialog(void)
 							}
 							break;
 
+						case UI_ABORT_CONTINUE:
+							break;
 					}
 					SpecialDialog = SDLG_NONE;
 					break;
@@ -272,11 +307,6 @@ void Ingame_Menu_Dialog(void)
 							_special_dialog_flag = false;
 						}
 					}
-					SpecialDialog = SDLG_NONE;
-					break;
-
-				case SDLG_WOL_OPTIONS:
-					DoFindPage();
 					SpecialDialog = SDLG_NONE;
 					break;
 
@@ -324,18 +354,7 @@ void Main_Game(int argc, char * argv[])
 	int ret = Init_Game(argc, argv);
 	if (ret) {
 		if (ret < 0) {
-			MSGBOXPARAMS params;
-			params.cbSize = sizeof(MSGBOXPARAMS);
-			params.hwndOwner = MainWindow;
-			params.hInstance = ProgramInstance;
-			params.lpszText = Fetch_String(TXT_INITGAME_FAILED);
-			params.lpszCaption = Fetch_String(TXT_SHORT_TITLE);
-			params.dwStyle = (MB_OK | MB_ICONSTOP | MB_SETFOREGROUND | MB_TOPMOST);
-			params.lpszIcon = NULL;
-			params.dwContextHelpId = NULL;
-			params.lpfnMsgBoxCallback = NULL;
-			params.dwLanguageId = MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT);
-			MessageBoxIndirect(&params);
+			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_INITGAME_FAILED));
 		}
 		return;
 	}
@@ -358,14 +377,6 @@ void Main_Game(int argc, char * argv[])
 		**	told the map to draw itself.
 		*/
 		Keyboard->Clear();
-		/*
-		**	Only show the mouse if we're not playing back a recording.
-		*/
-		if (Session.Play) {
-			Hide_Mouse();
-			TeamEvent = 0;
-			TeamNumber = 0;
-		}
 
 		if (Session.Type == GAME_INTERNET) {
 			Register_Game_Start_Time();
@@ -385,6 +396,8 @@ void Main_Game(int argc, char * argv[])
 
 		SpecialDialog = SDLG_NONE;
 		_special_dialog_flag = true;
+
+		GameLoopActive = true;
 
 #ifdef _DEBUG
 		/*
@@ -430,7 +443,14 @@ void Main_Game(int argc, char * argv[])
 			Ingame_Menu_Dialog();
 		}
 #endif
+		GameLoopActive = false;
+
+		// A scenario still open here ended undecided with no cause recorded, such as after a
+		// failed multiplayer load, and is recorded as left.
+		Launch::Scenario_Ended(Launch::ScenarioEnd::LEFT);
+
 		Stop_Ingame_Movie();
+		IonStormClass::Stop_Audio();
 
 		if (ToolTips != NULL) {
 			ToolTips->Activate(false);
@@ -446,27 +466,13 @@ void Main_Game(int argc, char * argv[])
 		//VisiblePage.Clear();
 		Title_Screen_Restore(true);
 
+		Prep_For_No_Side();
+
 		// Un-initialize whatever needs it, for each game played. The network is shut
 		// down rather than left running, so that the next game starts from a fresh
-		// one. Playback never opened it, so that case is skipped.
-		if (Session.Record || Session.Play) {
-			Session.RecordFile.Close();
-		}
-
+		// one.
 		if (Session.Type == GAME_IPX) {
-			if (!Session.Play) {
-				Shutdown_Network();
-			}
-		}
-
-		/*
-		**	If we're playing back, the mouse will be hidden; show it.
-		**	Also, set all variables back to normal, to return to the main menu.
-		*/
-		if (Session.Play) {
-			Session.Type = GAME_NORMAL;
-			Session.Play = 0;
-			Show_Mouse();
+			Shutdown_Network();
 		}
 	}
 
@@ -502,8 +508,9 @@ void Call_Back(void)
 	/*
 	**	Music and speech maintenance
 	*/
-	if (Audio_Available() && GameInFocus == true) {
-		Audio.Sound_Callback();
+	if (AudioEngine.Is_Available() && GameInFocus == true) {
+		AudioEngine.Sound_Callback();
+		Sound_Effect_AI();
 		Theme.AI();
 		Speak_AI();
 	}
@@ -511,24 +518,8 @@ void Call_Back(void)
 	/*
 	 * Network game maintenance.
 	 */
-	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
+	if (Session.Is_Network_Game()) {
 		IPX_Call_Back();
-	}
-
-	/*
-	 * Internet game maintenance.
-	 */
-	if (Session.Type == GAME_INTERNET) {
-		static int _last_pump_time = 0;
-		if (time(0) != _last_pump_time) {
-			if (g_pChat != NULL && !g_SuspendChatPump) {
-				g_pChat->PumpMessages();
-			}
-			if (g_pNetUtil != NULL) {
-				g_pNetUtil->PumpMessages();
-			}
-			_last_pump_time = time(0);
-		}
 	}
 }
 
@@ -546,11 +537,77 @@ bool MapGen_Call_Back(void)
 }
 
 
+static NetGlobal::RejectionCounters GlobalPacketRejections;
+
+
+/// <summary>Records a rejected global packet.</summary>
+static void Record_Global_Packet_Rejection(NetGlobal::DecodeError error)
+{
+	NetGlobal::RejectionRecord const record = GlobalPacketRejections.Record(error);
+	if (record.ShouldLog) {
+		DebugString("In-game global packet drop [%s]: %u\n", NetGlobal::Error_Name(error), record.Count);
+	}
+}
+
+
+/// <summary>Resolves a registered packet source.</summary>
+static NodeNameType * Session_Member_From_Address(IPXAddressClass const & address, int & player_index, NetGlobal::DecodeError & error)
+{
+	std::array<NetGlobal::Endpoint, MAX_PLAYERS> endpoints = {};
+	std::array<NodeNameType *, MAX_PLAYERS> players = {};
+	std::array<int, MAX_PLAYERS> player_indices = {};
+	std::size_t count = 0;
+
+	player_index = -1;
+	for (int index = 0; index < Session.Players.Count(); index++) {
+		NodeNameType * player = Session.Players[index];
+		if (player != NULL && count < endpoints.size()) {
+			endpoints[count] = {player->Address.Get_IP(), player->Address.Get_Port()};
+			players[count] = player;
+			player_indices[count] = index;
+			count++;
+		}
+	}
+
+	NetGlobal::Endpoint const source{address.Get_IP(), address.Get_Port()};
+	NetGlobal::EndpointResolution const resolution = NetGlobal::Resolve_Sender(source, std::span<NetGlobal::Endpoint const>(endpoints.data(), count));
+	error = resolution.Error;
+	if (resolution.Error != NetGlobal::DecodeError::NONE || resolution.RosterIndex < 0) {
+		return(NULL);
+	}
+
+	player_index = player_indices[resolution.RosterIndex];
+	return(players[resolution.RosterIndex]);
+}
+
+
+/// <summary>Builds the membership facts used to validate a global packet.</summary>
+static NetGlobal::ValidationContext Global_Validation_Context(NodeNameType const * sender)
+{
+	NetGlobal::ValidationContext context;
+	for (int index = 0; index < Session.Players.Count(); index++) {
+		NodeNameType const * player = Session.Players[index];
+		if (player != NULL && player->Player.ID >= 0 && player->Player.ID < static_cast<int>(context.ActivePlayers.size())) {
+			context.ActivePlayers[player->Player.ID] = true;
+		}
+	}
+
+	if (sender != NULL) {
+		context.SenderIsMember = true;
+		context.SenderPlayerID = sender->Player.ID;
+		context.SenderPlayerColor = sender->Player.Color;
+		context.ColorCount = Session.Color_Count();
+	}
+	context.MasterPlayerID = Session.Master_Player_ID();
+	return(context);
+}
+
+
 /// <summary>
 /// Handles the network maintenance for a network game.
 /// This routine services the network connection and deals with the global packets that
-/// have arrived -- players signing off, chat messages, kick proposals, and the loading
-/// progress the other machines report. It needs to be called as often as possible.
+/// have arrived -- players signing off, chat messages, kick proposals, movie skip votes, and
+/// the loading progress the other machines report. It needs to be called as often as possible.
 /// </summary>
 void IPX_Call_Back(void)
 {
@@ -558,118 +615,98 @@ void IPX_Call_Back(void)
 
 	Ipx.Service();
 
+	// The dialog's heartbeats must keep going while a nested dialog owns the message loop.
+	DesyncDialog.Service();
+
 	/*
 	**	Read packets only if the game is "closed", so we don't steal global
 	**	messages from the connection dialogs.
 	*/
 	if (!Session.NetOpen) {
-		while (Ipx.Get_Global_Message (&Session.GPacket, &Session.GPacketlen, &Session.GAddress, &Session.GProductID)) {
+		while (Ipx.Get_Global_Message (&Session.GPacket, sizeof(Session.GPacket), &Session.GPacketlen, &Session.GAddress, &Session.GProductID)) {
 
-			if (Session.GProductID == IPXGlobalConnClass::COMMAND_AND_CONQUER2) {
+			if (Session.GProductID == IPXGlobalConnClass::OPENTS) {
+				int sender_index = -1;
+				NetGlobal::DecodeError resolution_error = NetGlobal::DecodeError::SENDER_NOT_MEMBER;
+				NodeNameType * sender = Session_Member_From_Address(Session.GAddress, sender_index, resolution_error);
+				NetGlobal::ValidationContext const context = Global_Validation_Context(sender);
+				NetGlobal::DecodeError error = NetGlobal::Validate_In_Game_Packet(Session.GPacket, Session.GPacketlen, context);
+				if (error == NetGlobal::DecodeError::SENDER_NOT_MEMBER && resolution_error == NetGlobal::DecodeError::AMBIGUOUS_SENDER) {
+					error = resolution_error;
+				}
 
-				switch (Session.GPacket.Command)
-				{
+				if (error != NetGlobal::DecodeError::NONE) {
+					Record_Global_Packet_Rejection(error);
+				} else {
+					switch (Session.GPacket.Command) {
+						case NET_QUERY_GAME:
+						case NET_QUERY_PLAYER:
+							Process_Global_Packet(&Session.GPacket, &Session.GAddress);
+							break;
 
-					case NET_PROPOSE_KICK:
-					{
-						Kick_Packet_Received(Session.GPacket, Session.GAddress);
-						break;
-					}
-
-					/*
-					**	If this is another player signing off, remove the connection &
-					**	mark that player's house as non-human, so the computer will take
-					**	it over.
-					*/
-					case NET_SIGN_OFF:
-					{
-						for (int i = 0; i < Ipx.Num_Connections(); i++) {
-
-							int id = Ipx.Connection_ID(i);
-
-							if (Session.GAddress == (*Ipx.Connection_Address(id))) {
-								Destroy_Connection(id, 0);
+						case NET_PROPOSE_KICK:
+							error = Kick_Packet_Received(sender->Player.ID, static_cast<int>(Session.GPacket.Kick.KickeeID));
+							if (error != NetGlobal::DecodeError::NONE) {
+								Record_Global_Packet_Rejection(error);
 							}
+							break;
+
+						case NET_SIGN_OFF: {
+							int const house = sender->Player.ID;
+							std::string const name = sender->Name;
+							if (Ipx.Connection_Index(house) >= 0) {
+								Forget_Kick_Player(house);
+								Destroy_Connection(house, 0);
+								DesyncDialog.Notify_Player_Left(house, name.c_str());
+							} else if (SaveManager.Multiplayer_Load_Is_In_Progress()) {
+								// The connections are rebuilt after the load, so the seat itself goes.
+								SaveManager.Multiplayer_Load_Unseat(sender_index);
+							}
+							break;
 						}
-						break;
-					}
 
-					/*
-					**	Process a message from another user.
-					*/
-					case NET_MESSAGE:
-					{
-						bool msg_ok = false;
+						case NET_MESSAGE:
+							Chat_Receive(Session.GPacket, Session.GAddress);
+							break;
 
-						/*
-						**	If NetProtect is set, make sure this message came from within
-						**	this game.
-						*/
-						if (!Session.NetProtect) {
-							msg_ok = true;
-						} else {
-							if (Session.GPacket.Message.NameCRC ==
-								Compute_Name_CRC(Session.GameName)) {
-								msg_ok = true;
+						case NET_HOST_ANNOUNCE:
+							if (Session.MasterPlayerID == -1 || Session.MasterPlayerID == sender->Player.ID) {
+								DebugString("Adopting %s (house %d) as master\n", sender->Name, sender->Player.ID);
+								Session.Adopt_Master(sender->Player.ID, sender->Name);
+								DesyncDialog.Notify_Master_Changed();
 							} else {
-								msg_ok = false;
+								DebugString("Ignoring a host announcement from %s while %s is master\n",
+									sender->Name, Session.MasterPlayerName);
 							}
-						}
+							break;
 
-						if (msg_ok) {
-							if (!Session.Messages.Concat_Message(Session.GPacket.Name,
-								Session.GPacket.Message.Color,
-								Session.GPacket.Message.Buf, int(Rule->MessageDelay * TICKS_PER_MINUTE))) {
-								Session.Messages.Add_Message (Session.GPacket.Name,
-									Session.GPacket.Message.Color,
-									Session.GPacket.Message.Buf,
-									Session.Color_Index_To_Scheme(Session.GPacket.Message.Color),
-									(TextPrintType)(TPF_6PT_GRAD | TPF_USE_GRAD_PAL | TPF_FULLSHADOW),
-									int(Rule->MessageDelay * TICKS_PER_MINUTE));
+						case NET_DESYNC_HEARTBEAT:
+							DesyncDialog.Notify_Heartbeat(sender->Player.ID);
+							break;
 
-								Sound_Effect(Rule->IncomingMessage);
-							}
+						case NET_DESYNC_CONTINUE:
+							DesyncDialog.Notify_Continue();
+							break;
 
-							/*
-							**	Tell the map to do a partial update (just to force the messages
-							**	to redraw).
-							*/
-							Map.Flag_To_Redraw(GS_REDRAW_ALL);
+						case NET_LOAD_GAME:
+							SaveManager.Multiplayer_Load_Receive(Session.GPacket.LoadGame.Slot);
+							break;
 
-							/*
-							**	Save this message in our last-message buffer
-							*/
-							strcpy(Session.LastMessage, Session.GPacket.Message.Buf);
-						}
-						break;
-					}
+						case NET_PROGRESS_REPORT:
+							DebugString("Received progress message - %d%% from %s\n", Session.GPacket.Progress.Percent, sender->Name);
+							Progress.Set_Progress_Percent(sender_index, Session.GPacket.Progress.Percent);
+							break;
 
-					case NET_PROGRESS_REPORT:
-					{
-						for (int i = 0; i < Session.Players.Count(); i++) {
-							if (Session.Players[i]->Address == Session.GAddress) {
-								DebugString("Received progress message - %d%% from %s\n", Session.GPacket.Progress.Percent, Session.Players[i]->Name);
-								Progress.Set_Progress_Percent(i, Session.GPacket.Progress.Percent);
-								break;
-							}
-						}
-						break;
-					}
+						case NET_READY_TO_GO:
+							break;
 
-					case NET_REQ_SCENARIO:
-					{
-						break;
-					}
+						case NET_MOVIE_SKIP:
+							MovieSkip::Receive(sender->Player.ID, Session.GPacket);
+							break;
 
-					case NET_READY_TO_GO:
-					{
-						break;
-					}
-
-					default:
-					{
-						Process_Global_Packet(&Session.GPacket, &Session.GAddress);
-						break;
+						default:
+							Record_Global_Packet_Rejection(NetGlobal::DecodeError::INVALID_COMMAND);
+							break;
 					}
 				}
 			}
@@ -732,36 +769,6 @@ char const * Name_From_Source(SourceType source)
 		return(SourceName[source]);
 	}
 	return("None");
-}
-
-
-/***********************************************************************************************
- * Theater_From_Name -- Converts ASCII name into a theater number.                             *
- *                                                                                             *
- *    This routine converts an ASCII representation of a theater and converts it into a        *
- *    matching theater number. If no match was found, then THEATER_NONE is returned.           *
- *                                                                                             *
- * INPUT:   name  -- Pointer to ASCII name to convert.                                         *
- *                                                                                             *
- * OUTPUT:  Returns with the name converted into a theater number.                             *
- *                                                                                             *
- * WARNINGS:   none                                                                            *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   10/01/1994 JLB : Created.                                                                 *
- *=============================================================================================*/
-TheaterType Theater_From_Name(char const * name)
-{
-	TheaterType	index;
-
-	//if (name) {
-		for (index = THEATER_FIRST; index < THEATER_COUNT; index++) {
-			if (stricmp(name, Theaters[index].Name) == 0) {
-				return(index);
-			}
-		}
-	//}
-	return(THEATER_NONE);
 }
 
 
@@ -929,7 +936,7 @@ bool Map_Edit_Loop(void)
 	Call_Back();								// maintains Theme.AI() for music
 //	Color_Cycle();
 
-	Sleep(1);
+	std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
 	return(!GameActive);
 }
@@ -958,7 +965,7 @@ static void Resize_Tactical_View(bool flag)
 		Rect view(0, 0, Options.ScreenWidth, Options.ScreenHeight);
 		Map.Set_View_Dimensions(view);
 
-		Sleep(2);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 
 	} else {
 
@@ -971,7 +978,7 @@ static void Resize_Tactical_View(bool flag)
 		Rect view(0, _tab_height, Options.ScreenWidth-_sidebar_width, Options.ScreenHeight-_tab_height);
 		Map.Set_View_Dimensions(view);
 
-		Sleep(2);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
 }
 
@@ -1127,19 +1134,31 @@ TechnoTypeClass const * Fetch_Techno_Type(RTTIType type, int id)
 	switch (type) {
 		case RTTI_UNITTYPE:
 		case RTTI_UNIT:
-			return(TechnoTypeClass *)(UnitTypes[id]);
+			if (id >= 0 && id < UnitTypes.Count()) {
+				return(UnitTypes[id]);
+			}
+			break;
 
 		case RTTI_BUILDINGTYPE:
 		case RTTI_BUILDING:
-			return(TechnoTypeClass *)(BuildingTypes[id]);
+			if (id >= 0 && id < BuildingTypes.Count()) {
+				return(BuildingTypes[id]);
+			}
+			break;
 
 		case RTTI_INFANTRYTYPE:
 		case RTTI_INFANTRY:
-			return(TechnoTypeClass *)(InfantryTypes[id]);
+			if (id >= 0 && id < InfantryTypes.Count()) {
+				return(InfantryTypes[id]);
+			}
+			break;
 
 		case RTTI_AIRCRAFTTYPE:
 		case RTTI_AIRCRAFT:
-			return(TechnoTypeClass *)(AircraftTypes[id]);
+			if (id >= 0 && id < AircraftTypes.Count()) {
+				return(AircraftTypes[id]);
+			}
+			break;
 
 		default:
 			break;
@@ -1161,55 +1180,26 @@ TechnoTypeClass const * Fetch_Techno_Type(RTTIType type, int id)
 unsigned int Disk_Space_Available(void)
 {
 	ULARGE_INTEGER freebytecount;		// Free bytes on disk available to caller (caller may not have access to entire disk).
-	ULARGE_INTEGER totalbytecount;		// Total bytes on disk.
-	ULARGE_INTEGER totalfreebytecount;
-	unsigned int diskspace;
-
-	/// This pointer is declared as returning bool, where the API it is bound to returns BOOL.
-	bool (__stdcall *getfreediskspaceex) (LPCTSTR, PULARGE_INTEGER, PULARGE_INTEGER, PULARGE_INTEGER);
 
 	DebugString("Checking available disk space\n");
 
-	// Get the free disk space on the drive.
-	// NOTE IML: For Win'95, must query for support for GetDiskFreeSpaceEx before using it - otherwise use GetDiskFreeSpace().
-	HINSTANCE kernel = GetModuleHandle("KERNEL32.DLL");
-	if (kernel != NULL) {
-		getfreediskspaceex = (bool (_stdcall*) (LPCTSTR, PULARGE_INTEGER, PULARGE_INTEGER, PULARGE_INTEGER)) GetProcAddress (kernel, "GetDiskFreeSpaceExA");
-		if (getfreediskspaceex != NULL) {
+	/*
+	 * Measured where the game's saved games will actually go, which is not the current
+	 * directory once a player has one of their own.
+	 */
+	std::string const user_directory = User_File_Write_Name("");
+	LPCTSTR const disk = user_directory.empty() ? NULL : user_directory.c_str();
 
-			DebugString("Using GetDiskFreeSpaceEx\n");
-
-			// NOTE: This function uses GetDiskFreeSpaceEx() and therefore assumes Win '95 OSR2 or greater.
-			if (!getfreediskspaceex(NULL, &freebytecount, &totalbytecount, &totalfreebytecount)) {
-				DWORD const error = GetLastError();
-				DebugString("GetDiskFreeSpaceEx failed with error code %d - %s\n", error, Last_Error_Text(error));
-			} else {
-				/// Convert to a 32-bit integer.
-				diskspace = int(((int)freebytecount.LowPart + ((int)freebytecount.HighPart * (double)((__int64)UINT_MAX + 1))) / (double)1024);
-				DebugString("Free disk space is %d Mb\n", diskspace / 1024);
-				return(diskspace);
-			}
-		} else {
-			DWORD const error = GetLastError();
-			DebugString("GetProcAddress failed with error code %d - %s\n", error, Last_Error_Text(error));
-		}
-	} else {
-		DebugString("Failed to get module handle for KERNEL32.DLL\n");
+	if (!GetDiskFreeSpaceEx(disk, &freebytecount, NULL, NULL)) {
+		DWORD const error = GetLastError();
+		DebugString("GetDiskFreeSpaceEx failed with error code %d - %s\n", error, Last_Error_Text(error));
+		return(0);
 	}
 
-	DWORD sectorspercluster, bytespersector, freeclustercount, totalclustercount;
-
-	// The Ex version is not available. Use the Win'95 version.
-	// QUESTION: SDK docs say that values returned by this function are erroneous if partition > 2Gb.
-	//				 Does that mean that the partition is guaranteed to be <= 2Gb if Ex is not available?
-
-	if (GetDiskFreeSpace(NULL, &sectorspercluster, &bytespersector, &freeclustercount, &totalclustercount)) {
-		diskspace = ((sectorspercluster * bytespersector) / 1024) * freeclustercount;
-		DebugString("Free disk space is %d Mb\n", diskspace / 1024);
-		return(diskspace);
-	}
-
-	return(0);
+	// The kilobyte count saturates rather than wrapping.
+	unsigned int const diskspace = (unsigned int)std::min<ULONGLONG>(freebytecount.QuadPart / 1024, UINT_MAX);
+	DebugString("Free disk space is %u Mb\n", diskspace / 1024);
+	return(diskspace);
 }
 
 
@@ -1427,7 +1417,7 @@ void Print_MP_Stats(void)
 			fprintf(file, "Average FPS: %d\n", SecondsPassed != 0 ? TotalFrames / SecondsPassed : 0);
 			fprintf(file, "Max MaxAhead: %d\n", Session.MaxMaxAhead);
 			fprintf(file, "Latency setting: %d\n", Session.LatencyFudge);
-			fprintf(file, "Game speed setting: %d\n", Options.GameSpeed);
+			fprintf(file, "Game speed setting: %d\n", Session.Options.GameSpeed);
 
 			if (PacketTransport != NULL) {
 				for (int i = 0; i < PacketTransport->Get_Num_Local_Addresses(); i++) {

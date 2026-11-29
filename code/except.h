@@ -31,6 +31,8 @@
 
 #pragma once
 
+#if defined(_WIN32)
+
 #include "win.h"
 
 #include <sal.h>
@@ -47,12 +49,25 @@
 #define EXCEPTION_OPENTS_PURECALL			0xE0545303
 #define EXCEPTION_OPENTS_INVALID_PARAMETER	0xE0545304
 
+#else
+
+#define _Printf_format_string_
+
+#endif
+
 void Install_Exception_Handler(void);
 void Exception_Register_Log_File(char const * path);
+bool Describe_Code_Address(void const * address, char * buffer, unsigned size);
+
+// An unattended run writes the crash report and exits without showing the crash dialog.
+void Exception_Set_Unattended(bool unattended);
+
+bool Exception_Register_Result(char const * path, void const * prefix, unsigned length, unsigned folder_field);
+bool Replace_File(char const * path, char const * temporary, void const * data, unsigned length);
 
 void Exception_Set_Test_Mode(char const * mode);
 void Exception_Run_Immediate_Test(void);
 void Exception_Run_Post_Window_Test(void);
 void Exception_Wndproc_Test_Fault(void);
 
-void __cdecl Fatal(_Printf_format_string_ char const * message, ...);
+void Fatal(_Printf_format_string_ char const * message, ...);

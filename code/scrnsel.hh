@@ -15,7 +15,6 @@
 
 // Enums in Select_Game() must match order of buttons in Main_Menu().
 enum {
-	SEL_TIMEOUT = -1,				// main menu timeout--go into attract mode
 	SEL_NEW_SCENARIO,				// Expansion scenario to play.
 	SEL_CAMPAIGN_GAME,				// start a new game
 	SEL_LOAD_GAME,					// load a saved game
@@ -24,7 +23,7 @@ enum {
 	SEL_OPTIONS,
 	SEL_EXIT,						// exit to DOS
 	SEL_FAME,						// view the hall o' fame
-	SEL_INTERNET_RETURN,
+	SEL_INTERNET_RETURN,			// retired; slot kept to keep the button order aligned
 	SEL_VIEW_CREDITS,
 	SEL_VERSION,
 	SEL_NONE,						// placeholder default value

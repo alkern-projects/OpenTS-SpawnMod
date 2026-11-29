@@ -2,7 +2,7 @@
 key: Side
 scope: housetype
 label: Country side
-see_also: [Multiplay, Crew, Technician]
+see_also: [Multiplay, Crew, Technician, ActsLike]
 when_omitted:
   kind: inherited
   note: The side whose [Sides] entry lists this country, or no side at all when none does.
@@ -13,14 +13,26 @@ when_omitted:
 Side=Nod
 ```
 
-The `[Sides]` section is read first and points every country it lists at its side; this key is read afterwards and overrides that pairing for the one country. A country left with no side at all is not an error — that is what the stock civilian and mutant countries would carry if `[Sides]` did not list them.
+The value names a side declared in `[Sides]`. A side groups countries: several countries can share one, and a country with no side is valid.
 
-The side is a coarser grouping than the country, and only three things ask for it. A musical score restricted with [`Side=`](/keys/side/#scope-themes) is offered only while the local player's country belongs to that side. The score screen draws its artwork from it. And whether an object's survivor is a [`Crew`](/keys/crew/) or a [`Technician`](/keys/technician/) turns on whether its owner's country has a side at all.
+`[Sides]` is read before this key and wins over it. A country that already has a side keeps it, and a `Side=` naming a different side is ignored. The key therefore only places a country that no `[Sides]` entry lists.
 
-:::caution[An unrecognized name creates a side rather than being rejected]
-A value naming no declared side adds a side under that name and puts the country in it. Nothing else joins it, and the country stops matching the sides that the score screen and the music playlist test against — so a typo silently moves a country out of both.
-:::
+A value naming no side that `[Sides]` declares is ignored, and the country keeps the side it had.
 
-:::caution[Changing a country's side leaves the old side's roster wrong]
-When this key moves a country off the side `[Sides]` gave it, the country is added to the new side's roster and an entry is removed from the old one by *position* — the position matching the country's own place in the country list, which is rarely the entry that should go. A later rules file that names a side inside a `[Sides]` entry then expands the wrong set of countries.
-:::
+## What the player's side decides
+
+The side of the country the local player plays decides:
+
+- which side archives the game mounts, as [Theater, side and speech archives](/formats/mix/#theater-side-and-speech-archives) lists; a side without its own archives uses the first side's;
+- which side's voices play, unless a mission sets [`SpeechSide=`](/keys/speechside/);
+- which music tracks are offered, when a track is restricted with its own [`Side=`](/keys/side/#scope-themes);
+- in skirmish and multiplayer games, which pair of loading pictures appears: the second side's for a country on the second side, the first side's otherwise;
+- on the campaign score screen, which side's casualty bars show the player's losses: the first side's bars when the player's country is on the first side, the second side's bars otherwise.
+
+For the archives and voices, a player's country with no side counts as the first side. Such a player is offered no side-restricted track and sees the second side's casualty bars.
+
+## What a house's side decides
+
+The side of the country a house [acts as](/keys/actslike/) decides the computer's [base building](/systems/ai-base-building/), the house's [hunter-seeker](/keys/hunterseeker/#scope-side), and whether an [AI trigger](/mapping/ai-triggers/) restricted to a side is open to that house.
+
+Survivors take their type from that side too. Whether the technician replaces the crew type turns on the side of the owner's own country: a country with no side leaves a [`Technician`](/keys/technician/), while a country with a side leaves the [`Crew`](/keys/crew/) type and gives an armed object a 15% chance of a technician instead. [Survivor types](/systems/capture/#survivor-types) gives the whole order, including the engineer a structure can leave.

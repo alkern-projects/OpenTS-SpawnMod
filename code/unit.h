@@ -34,6 +34,8 @@
 
 #include "foot.h"
 
+#include <cstdint>
+
 class Surface;
 
 /****************************************************************************
@@ -71,6 +73,12 @@ class UnitClass : public FootClass
 		 * the whole line along its path and halt it as one piece. If NULL, nothing follows.
 		 */
 		UnitClass * FollowingMe;
+
+		/*
+		 * The docking building this loaded harvester is waiting for, so others can count the
+		 * loads queued there. It is not a reservation.
+		 */
+		BuildingClass * QueuedDock;
 
 		/*
 		**	This records the house flag that this object is currently carrying.
@@ -125,17 +133,14 @@ class UnitClass : public FootClass
 		 */
 		int DeathCounter;
 
-		/// Unused
-		int Unused1;
-
 		/*---------------------------------------------------------------------
 		**	Constructors, Destructors, and overloaded operators.
 		*/
 		UnitClass(UnitTypeClass const * type = NULL, HouseClass * house = NULL);
 		virtual ~UnitClass(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
-		virtual HRESULT STDMETHODCALLTYPE Load(IStream * stream) override;
+		virtual ClassID Class_ID(void) const override;
+		virtual bool Load(SaveStreamClass & stream) override;
 		virtual void Serialize(SaveStreamClass & stream) override;
 		virtual void Post_Load(void) override;
 
@@ -219,7 +224,7 @@ class UnitClass : public FootClass
 		*/
 		virtual AbstractClass * Greatest_Threat(ThreatType threat, Coord const & coord, bool) const override;
 		virtual FacingType Desired_Load_Dir(ObjectClass * passenger, Cell & moveto) const override;
-		virtual RadioMessageType Receive_Message(RadioClass * from, RadioMessageType message, int & param) override;
+		virtual RadioMessageType Receive_Message(RadioClass * from, RadioMessageType message, intptr_t & param) override;
 		virtual void AI(void) override;
 		virtual bool Ready_To_Commence(void) override;
 		virtual int Do_MISSION_ATTACK(void) override;
@@ -263,6 +268,9 @@ class UnitClass : public FootClass
 		static void Write_INI(CCINIClass & ini);
 
 	private:
+
+		MissionType Idle_Guard_Mission(void) const;
+		int Queue_Wait_Distance(BuildingClass * dock) const;
 
 		/*
 		 * This is the list of animation stages to use when a visceroid attacks, indexed by

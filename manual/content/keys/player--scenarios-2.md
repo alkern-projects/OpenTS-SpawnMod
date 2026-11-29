@@ -13,10 +13,8 @@ when_omitted:
 Player=Nod
 ```
 
-Long before the house is resolved, the same assignment is read as plain text and compared against `GDI`, ignoring case. An exact match prepares the mission for the first side; every other value, a valid house name included, prepares it for the second. That choice selects the side's artwork, interface and sidebar, and seeds the voice set before [`SpeechSide`](/keys/speechside/) gets its chance to change it.
+In a campaign mission, the country named by `Player` also selects the side the mission is presented as. The side supplies the interface and sidebar artwork. It also supplies the voice set, unless [`SpeechSide`](/keys/speechside/) names another side.
 
-Because this is a text comparison rather than a house lookup, a mission played as a house whose ID is neither `GDI` nor a Nod house is still presented as Nod. The comparison is skipped entirely outside a campaign, where the side comes from the lobby.
+A name that matches no country is presented as the first country's side, and a country with no side is presented as the first side.
 
-:::caution[A side whose files cannot be prepared abandons the load]
-Preparing the side mounts its artwork and interface archives, and the scenario load is given up when that fails. The same applies to the voice set prepared immediately afterwards.
-:::
+If the side's artwork files cannot be loaded, the first side's artwork is used. If that fails too, the mission does not load. The voice set falls back the same way.

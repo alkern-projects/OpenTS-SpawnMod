@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "audio/audiohandle.h"
 #include "data.h"
 #include "msanim.h"
 #include "msengine.h"
@@ -238,7 +239,7 @@ class WDTTerritory {
 				 * These flags say which of the territory's settings the player is
 				 * left free to change before the battle begins. A setting whose flag
 				 * is clear is fixed by the tour, and its control in the map generator
-				 * and game option dialogs is greyed out.
+				 * and game option dialogs is grayed out.
 				 */
 				unsigned int UserModTimeTransitions : 1;
 				unsigned int UserModTiberiumCreatures : 1;
@@ -908,9 +909,9 @@ namespace WorldDominationTour
 
 					/*
 					 * This is the audio engine's handle for the sample while it is
-					 * playing, and INVALID_SAMPLE_HANDLE whenever it is not.
+					 * playing, and a null handle whenever it is not.
 					 */
-					int SoundHandle;
+					AudioHandle SoundHandle;
 
 					/*
 					 * This points to the sound data. If NULL, the sound was found
@@ -1150,9 +1151,6 @@ namespace WorldDominationTour
 			 * relative to it before the click map is asked which territory they fall on.
 			 */
 			Point2D MapOrigin;
-
-			/// Unused
-			ConvertClass * RegionDrawer;
 
 			/*
 			 * This is the palette the territory overlays are drawn through, taken from the

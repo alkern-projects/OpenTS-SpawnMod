@@ -1,14 +1,13 @@
 ---
 key: SoundLatency
-summary: How far ahead of the picture a movie's sound is assumed to be running, in sixtieths of a second.
+summary: A former movie sound offset that the engine still reads and saves but no longer uses.
+no_effect: true
 see_also: [SoundVolume, StretchMovies]
 when_omitted:
   kind: value
   value: "9"
 ---
 
-A movie keeps its video in step with its audio by asking where the sound has reached and drawing to match. This figure is subtracted from that answer, so a larger figure holds the picture further back; the answer is floored at zero, so a figure larger than the sound has actually played simply pins the picture at the start.
+The offset once corrected for the delay of emulated DirectSound drivers when a movie's picture was kept in step with its sound. Movies now time their picture from the audio output itself, including the output device's delay, so the offset has nothing left to correct.
 
-The adjustment is thrown away unless DirectSound reports the sound device as an emulated driver. On a device with real hardware mixing it is zeroed as the movie player starts, and the figure has no effect at all.
-
-The setting has no control on any options screen, but saving the options writes it back to `sun.ini` with the rest.
+No options screen offers the setting. Saving the options writes it back to `sun.ini` with the rest. A value from 0 to 65535 is written back unchanged, and any other value is wrapped into that range.

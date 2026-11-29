@@ -47,7 +47,6 @@
  *   FactoryClass::~FactoryClass -- Default destructor for factory objects.                    *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "factory.h"
@@ -527,7 +526,7 @@ bool FactoryClass::Abandon(void)
 			**	Refund all money expended so far, back to the owner of the object under construction.
 			*/
 			int money = Object->Class_Of()->Cost_Of(Object->House);
-			House->Refund_Money(money - Balance);
+			House->Refund_Money(money - Balance, INCOME_REFUND_PRODUCTION);
 			Balance = 0;
 		}
 		if (SpecialItem) {
@@ -722,17 +721,9 @@ bool FactoryClass::Completed(void)
 }
 
 
-/// <summary>
-/// Fetches the class identifier for a factory.
-/// This routine is part of the persistence interface. The save game loader uses the
-/// identifier to know what kind of object to create before handing it the stream.
-/// </summary>
-/// <returns>Returns with S_OK, or E_POINTER if no return location was supplied.</returns>
-HRESULT STDMETHODCALLTYPE FactoryClass::GetClassID(CLSID * retval)
+ClassID FactoryClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_FactoryClass;
-	return(S_OK);
+	return(ClassID_FactoryClass);
 }
 
 
@@ -765,29 +756,22 @@ void FactoryClass::Serialize(SaveStreamClass & stream)
 /// </summary>
 void FactoryClass::Compute_CRC(CRCEngine &crc) const
 {
-	DebugString("Frame == %d\n", Frame);
-	DebugString("QueuedObjects.Count() == %d\n", QueuedObjects.Count());
-	DebugString("Object->RTTI == %d\n", Object->RTTI);
-	DebugString("Object->HeapID == %d\n", Object->Fetch_Heap_ID());
-	DebugString("IsSuspended\t= %d\n", IsSuspended);
-	DebugString("IsDifferent\t= %d\n", IsDifferent);
-	DebugString("Balance\t= %d\n", Balance);
-	DebugString("OriginalBalance = %d\n", OriginalBalance);
-	DebugString("SpecialItem\t= %d\n", SpecialItem);
-	DebugString("House->Fetch_ID()\t= %d\n", House->Fetch_ID());
-	DebugString("ID\t= %d\n", Fetch_ID());
-
 	BASECLASS::Compute_CRC(crc);
 
-	crc(IsSuspended);
-	crc(IsDifferent);
+	crc(QueuedObjects.Count());
+	for (int i = 0; i < QueuedObjects.Count(); i++) {
+		crc(QueuedObjects[i]->Fetch_ID());
+	}
+	if (Object != NULL) crc(Object->Fetch_ID());
 	crc(Balance);
 	crc(OriginalBalance);
-
-	if (Object != NULL) crc(Object->Fetch_ID());
 	crc(SpecialItem);
-
 	crc(House->Fetch_ID());
+	crc(Fetch_Stage());
+	crc(Fetch_Rate());
+	crc(Fetch_Step());
+	crc(IsSuspended);
+	crc(IsOnHold);
 }
 
 

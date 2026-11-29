@@ -40,6 +40,9 @@
 #include "bstate.hh"
 #include "check.hh"
 
+#include <cstdint>
+#include <vector>
+
 #define	MAX_DOOR_STAGE			18	// # of frames of door opening on weapons factory
 #define	DOOR_OPEN_STAGE			9	// frame on which the door is entirely open
 #define	MAX_REPAIR_ANIM_STAGE	5	// # of stages of anim for repair center cycling
@@ -268,9 +271,6 @@ class BuildingClass : public TechnoClass
 		*/
 		bool HasOpened;
 
-		/// Unused
-		bool UnusedBuildingBool1;
-
 		/*
 		 * If the animations this building is running are the damaged versions, then this flag
 		 * will be true. Taking damage then restarts them only if the form must actually change.
@@ -307,15 +307,31 @@ class BuildingClass : public TechnoClass
 		bool IsPoweredOn;
 
 		/*
-		 * This is which way a cloak generator's field is moving -- 1 while it grows outward, -1
-		 * while it collapses back, and 0 once it has settled. It moves one ring of cells a frame.
+		 * This is which way a cloak generator's field is moving. It moves one ring of cells a
+		 * frame.
 		 */
-		char CloakGeneratorState;
+		enum {
+			CLOAK_COLLAPSING = -1,
+			CLOAK_SETTLED = 0,
+			CLOAK_GROWING = 1,
+		} CloakGeneratorState;
 
 		/*
 		 * This is how far a cloak generator's field currently reaches, expressed in cells.
 		 */
 		char CurrentCloakRadius;
+
+		/*
+		 * These mark the cells of the cloaking grid around a cloak generator that its own field
+		 * covers, so its cover is counted on and off without disturbing another generator's.
+		 */
+		std::vector<std::uint8_t> CloakFieldCells;
+
+		/*
+		 * Has this sensor array counted its coverage on the map? The coverage is counted once,
+		 * however often the array is switched on.
+		 */
+		bool IsSensing;
 
 		/*
 		 * This is how far this building has faded from sight, from 0 (solid) to 15 (invisible).
@@ -341,14 +357,22 @@ class BuildingClass : public TechnoClass
 		 */
 		char GateFrame;
 
+		/*
+		 * Cash production state. Grand_Opening seeds it before the building opens, so what
+		 * the constructor leaves behind is never read.
+		 */
+		CDTimerClass<FrameTimerClass> ProduceCashTimer;
+		int ProduceCashRemaining;			// Budget left to move; zero is spent and negative is unlimited.
+		bool IsProduceCashStartupPaid;
+
 		/*---------------------------------------------------------------------
 		**	Constructors, Destructors, and overloaded operators.
 		*/
 		BuildingClass(BuildingTypeClass const * type = NULL, HouseClass * house = NULL);
 		virtual ~BuildingClass(void) override;
 
-		virtual HRESULT STDMETHODCALLTYPE GetClassID(CLSID * retval) override;
-		virtual HRESULT STDMETHODCALLTYPE Load(IStream * stream) override;
+		virtual ClassID Class_ID(void) const override;
+		virtual bool Load(SaveStreamClass & stream) override;
 		virtual void Serialize(SaveStreamClass & stream) override;
 		virtual void Post_Load(void) override;
 
@@ -383,6 +407,8 @@ class BuildingClass : public TechnoClass
 		virtual bool Can_Repair(void) const override;
 		virtual bool Can_Demolish(void) const override;
 		bool Can_Upgrade(BuildingTypeClass const * upgrade, HouseClass const * upgrader) const;
+		bool Can_Redeploy(void) const;
+		bool Can_Toggle_Power(void) const;
 		bool Add_Upgrade(void);
 		bool Remove_Upgrade(void);
 		void Sell_All_Upgrades(void);
@@ -400,6 +426,7 @@ class BuildingClass : public TechnoClass
 		bool Is_Powered_On(void) const;
 		SuperWeaponType Fetch_Super_Weapon(void) const;
 		SuperWeaponType Fetch_Super_Weapon2(void) const;
+		bool Grants_Super_Weapon(SuperWeaponType super) const;
 		bool Should_Fog(void) const;
 		Matrix3D Get_Barrel_Matrix(void) const;
 
@@ -488,11 +515,12 @@ class BuildingClass : public TechnoClass
 		void Rotation_AI(void) {}
 		void Factory_AI(void);
 		void Repair_AI(void);
+		void Produce_Cash_AI(void);
 		void Animation_AI(void);
 		virtual bool Revealed(HouseClass * house) override;
 		virtual void Repair(int control) override;
 		virtual void Sell_Back(int control) override;
-		virtual RadioMessageType Receive_Message(RadioClass * from, RadioMessageType message, int & param) override;
+		virtual RadioMessageType Receive_Message(RadioClass * from, RadioMessageType message, intptr_t & param) override;
 		virtual void AI(void) override;
 		virtual void Cloaking_AI(bool fast) override;
 		virtual void Assign_Target(AbstractClass * target) override;
@@ -509,6 +537,7 @@ class BuildingClass : public TechnoClass
 		int Flush_For_Placement(TechnoClass * techno, Cell const & cell);
 		void Enable_Cloak_Generator(void);
 		void Disable_Cloak_Generator(void);
+		bool Cover_Cloak_Cell(int index, CellClass * cellptr, bool cover);
 		void Disable_Sensor_Array(void);
 		void Enable_Sensor_Array(void);
 
@@ -527,6 +556,7 @@ class BuildingClass : public TechnoClass
 		virtual int Apparent_Brightness(int brightness = 1000) const override;
 		virtual void Assign_Destination(AbstractClass * target, bool = true) override;
 		void Assign_Rally_Point(Cell const & cell);
+		AbstractClass * Rally_Point_For(TechnoClass const * techno) const;
 		virtual bool Enter_Idle_Mode(bool initial=false,  bool = true) override;
 		virtual void Radar_Track(void) override;
 		virtual void Radar_Untrack(void) override;
@@ -556,6 +586,7 @@ class BuildingClass : public TechnoClass
 		void Update_Anim_Appearance(void);
 		void Set_Anim_Translucency(int translucency);
 		bool Anim_Active(BAnimType anim) { return(Anims[anim] != NULL); }
+		void Exit_Object_After_Repairs_Done();
 
 		/*
 		**	Scenario and debug support.
@@ -573,6 +604,9 @@ class BuildingClass : public TechnoClass
 
 	private:
 		void Drop_Debris(AbstractClass * source = NULL);
+		AircraftClass * Place_Free_Aircraft(AircraftTypeClass const * type);
+		void Place_Free_Unit(void);
+		void Produce_Cash_Startup(void);
 
 		/*
 		 * This is the scenario INI section that lists the buildings to place upon the map.

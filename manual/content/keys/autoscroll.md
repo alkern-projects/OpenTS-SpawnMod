@@ -1,11 +1,14 @@
 ---
 key: AutoScroll
-summary: Parsed scrolling flag that the engine never uses.
-no_effect: true
-see_also: [ScrollRate, ScrollMethod]
+summary: Scrolls the tactical map while the pointer rests against the edge of the screen.
+see_also: [ScrollRate, ScrollMethod, ScrollMultiplier]
 when_omitted:
   kind: value
   value: "yes"
 ---
 
-The name promises control over the map scrolling by itself while the pointer rests against the edge of the screen. That scrolling happens either way: the tactical map keeps its own switch for it, that switch starts out on, and nothing ever turns it off or connects it to this flag. Saving the options writes the flag back out with whatever it was read as, and no gameplay path reads it in between.
+`AutoScroll=no` turns edge scrolling off. Resting the pointer against the edge of the screen no longer moves the view, and the pointer keeps its normal shape instead of turning into a scroll arrow. The keyboard scroll keys, dragging with the right mouse button as [`ScrollMethod`](/keys/scrollmethod/) describes, and clicking the radar still move the view.
+
+[`ScrollMultiplier`](/keys/scrollmultiplier/) scales only edge scrolling, so it has no effect while this is off. [`ScrollRate`](/keys/scrollrate/) also sets the speed of right-button dragging, and keeps that effect.
+
+The game controls dialog has the same switch. Closing the dialog with OK, or leaving it through its Sound or Keyboard button, applies the change and writes it to `sun.ini`. Cancel discards it.

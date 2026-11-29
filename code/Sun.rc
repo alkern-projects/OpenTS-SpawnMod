@@ -20,7 +20,7 @@
 //
 // Generated from the TEXTINCLUDE 2 resource.
 //
-#include	"afxres.h"
+#include	<winres.h>
 
 /////////////////////////////////////////////////////////////////////////////
 #undef APSTUDIO_READONLY_SYMBOLS
@@ -35,7 +35,7 @@
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
 #ifdef _WIN32
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
-#pragma code_page(1252)
+#pragma code_page(65001)
 #endif //_WIN32
 
 #ifdef APSTUDIO_INVOKED
@@ -51,7 +51,7 @@ END
 
 2 TEXTINCLUDE MOVEABLE PURE 
 BEGIN
-    "#include ""afxres.h""\r\n"
+    "#include ""winres.h""\r\n"
     "\0"
 END
 
@@ -117,27 +117,10 @@ END
 
 // Icon with lowest ID value placed first to ensure application icon
 // remains consistent on all systems.
-IDI_SUN                 ICON    DISCARDABLE     "sun.ico"
+IDI_SUN                 ICON    DISCARDABLE     "resources/app-icon/opents.ico"
 IDI_CHECKED             ICON    DISCARDABLE     "checked.ico"
 IDI_UNCHECKED           ICON    DISCARDABLE     "unchecked.ico"
 IDI_GREYED              ICON    DISCARDABLE     "greyed.ico"
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Dialog
-//
-
-IDD_TEMPLATE DIALOGEX 0, 0, 200, 100
-STYLE WS_POPUP
-EXSTYLE WS_EX_TRANSPARENT
-FONT 8, "MS Sans Serif"
-BEGIN
-    LTEXT           "This is a dialog of known size that is used to resize other dialogs.",
-                    IDC_STATIC,17,23,154,23,WS_DISABLED,WS_EX_TRANSPARENT
-    LTEXT           "Please don't change the size, and leave it as a popup, not a child!!!!",
-                    IDC_STATIC,14,60,157,25,WS_DISABLED,WS_EX_TRANSPARENT
-END
-
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -157,33 +140,6 @@ BEGIN
     END
 END
 
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// DESIGNINFO
-//
-
-#ifdef APSTUDIO_INVOKED
-GUIDELINES DESIGNINFO DISCARDABLE 
-BEGIN
-    IDD_TEMPLATE, DIALOG
-    BEGIN
-        LEFTMARGIN, 7
-        RIGHTMARGIN, 179
-        TOPMARGIN, 7
-        BOTTOMMARGIN, 85
-    END
-END
-#endif    // APSTUDIO_INVOKED
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Cursor
-//
-
-IDC_CURSOR1             CURSOR  DISCARDABLE     "CURSOR1.cur"
-IDC_CURSOR2             CURSOR  DISCARDABLE     "CURSOR2.cur"
 #endif    // English (U.S.) resources
 /////////////////////////////////////////////////////////////////////////////
 

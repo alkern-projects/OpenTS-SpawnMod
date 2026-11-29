@@ -12,16 +12,19 @@ when_omitted:
 Official=yes
 ```
 
-In a multiplayer or skirmish game — and not on a generated random map — the same assignment is read again as the scenario finishes loading, and it decides how many starting points the placement pass looks for. Those points are the pool each house draws from: the first house takes one at random, and every house after it takes whichever remaining point lies furthest from the ones already taken.
+`Official=yes` limits which of the placed waypoints `0` through `7` can be [start positions](/systems/starting-forces/#the-start-position) in a multiplayer or skirmish game. Only placed waypoints numbered below a cutoff are eligible. The cutoff is the larger of these two numbers:
 
-Marked official, the pass looks for as many points as there are players and computer players together, or for however many of waypoints `0` onward are placed without a gap up to waypoint `7`, whichever number is larger. Left at the default, it looks for exactly eight regardless of who is playing.
+- the number of playing houses;
+- the number of waypoints placed in an unbroken run starting at `0`.
 
-Either way, the pass then collects every placed waypoint below that count and makes up any shortfall with random cells on open ground.
+With `Official=no`, every placed waypoint from `0` to `7` is eligible.
 
-:::caution[An unofficial map is always padded to eight]
-A two-player map that does not mark itself official still has six extra starting points invented for it on open ground, and the placement pass draws from all eight. Marking the map official is what confines the choice to the waypoints the map designed.
-:::
+For example, take a map with waypoints `0`, `1`, `2`, `5` and `6` placed, played by four houses. With `Official=yes` the cutoff is 4, so only `0`, `1` and `2` are eligible and the fourth house starts on open ground. With `Official=no`, all five waypoints are eligible.
 
-:::danger[A map that cannot host a starting position hangs the load]
-Any shortfall between the placed waypoints and the number the pass looks for is made up with random cells on open ground, and the search for each one repeats until it succeeds. On a map where no cell can take a starting position the search never ends and the scenario never finishes loading.
+The limit does not apply when any playing seat in the [launch file](/formats/spawn-ini/#who-is-playing) names a start position. Every placed waypoint is then eligible. A generated random map counts as `Official=yes`, whatever its file sets.
+
+[The start position](/systems/starting-forces/#the-start-position) covers how houses choose among the eligible waypoints.
+
+:::danger[Leave open ground for houses without a waypoint]
+A house left without an eligible waypoint needs open ground (see [the start position](/systems/starting-forces/#the-start-position)). The game searches until it finds some, so on a map without it the scenario never finishes loading.
 :::

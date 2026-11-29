@@ -43,6 +43,4 @@ class SoundControlsClass
 	public:
 		SoundControlsClass(void) {}
 		void Dialog(void);
-
-		static BOOL CALLBACK Sound_Option_Dialog_Func(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 };

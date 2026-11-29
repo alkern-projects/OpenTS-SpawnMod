@@ -89,7 +89,6 @@
  *   _Counts_As_Civ_Evac -- Is the specified object a candidate for civilian evac logic?       *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "aircraft.h"
@@ -133,6 +132,7 @@
 #include "team.h"
 #include "tracker.h"
 #include "unit.h"
+#include "unittype.h"
 #include "waypoint.h"
 #include "weapon.h"
 
@@ -210,8 +210,6 @@ AircraftClass::AircraftClass(AircraftTypeClass const * type, HouseClass * house)
 	IsToSpendAmmo(false),
 	Class((AircraftTypeClass *)type),
 	Passenger(false),
-	IsKamikaze(false),
-	field_35B(false),
 	IsLockedStraight(false),
 	SightTimer(0),
 	AttacksRemaining(1),
@@ -220,7 +218,7 @@ AircraftClass::AircraftClass(AircraftTypeClass const * type, HouseClass * house)
 	Create_ID();
 
 	if (Class != NULL) {
-		Locomotion.CreateInstance(Class->Locomotor);
+		Locomotion = Create_Locomotor(Class->Locomotor);
 		Locomotion->Link_To_Object(this);
 	}
 
@@ -257,53 +255,12 @@ void AircraftClass::Init(void)
 		HeightAGL = Class->Flight_Level();
 		Ammo = Class->MaxAmmo;
 		Strength = Class->MaxStrength;
+		IsCloakable = Class->IsCloakable;
 	}
 
 	if (House != NULL) {
 		House->Tracking_Add(this);
 	}
-}
-
-
-/// <summary>
-/// Fetches the requested interface from this aircraft.
-/// Aircraft add the fly control interface to the set that every game object supports, so
-/// that the flying locomotor can interrogate them about how they wish to be flown.
-/// </summary>
-/// <param name="guid">The identifier of the interface being asked for.</param>
-/// <param name="ppv">Pointer to the pointer to fill in with the interface.</param>
-/// <returns>Returns with S_OK if the interface was supplied.</returns>
-HRESULT STDMETHODCALLTYPE AircraftClass::QueryInterface(struct _GUID const &guid, void **ppv)
-{
-	HRESULT res = BASECLASS::QueryInterface(guid, ppv);
-	if (FAILED(res)) {
-		if (guid == IID_IFlyControl) {
-			*ppv = (IFlyControl *)(this);
-		}
-		res = S_OK;
-		AddRef();
-	}
-	return(res);
-}
-
-
-/// <summary>
-/// Adds a reference to this aircraft.
-/// </summary>
-/// <returns>Returns with the new number of references outstanding.</returns>
-ULONG STDMETHODCALLTYPE AircraftClass::AddRef(void)
-{
-	return(BASECLASS::AddRef());
-}
-
-
-/// <summary>
-/// Releases a reference to this aircraft.
-/// </summary>
-/// <returns>Returns with the number of references still outstanding.</returns>
-ULONG STDMETHODCALLTYPE AircraftClass::Release(void)
-{
-	return(BASECLASS::Release());
 }
 
 
@@ -424,8 +381,12 @@ void AircraftClass::Draw_It(Point2D const & xpoint, Rect const & cliprect) const
 		int key = 0;
 		int height = HeightAGL;
 
-		bool occupies_cell = Occupies_Cells();
-		((AircraftClass &)*this).IsOccupyingCell = false;
+		// The shadow is drawn with the aircraft at ground or bridge level. The height is written
+		// straight to the coordinate, since the HeightAGL setter takes the aircraft off the map
+		// and puts it back, and a draw must not change the map.
+		AircraftClass & self = const_cast<AircraftClass &>(*this);
+		int const flying_z = Position.Z;
+		int const ground_z = Map.Get_Height_GL(PositionCoord) + (IsOnBridge ? BRIDGE_LEPTON_HEIGHT : 0);
 
 		CellClass * cellptr = &Map[Get_Coord()];
 
@@ -437,7 +398,7 @@ void AircraftClass::Draw_It(Point2D const & xpoint, Rect const & cliprect) const
 				(cellptr->IsBridgeEastWest && cellptr->Adjacent_Cell(FACING_N).IsUnderBridge ||
 				!cellptr->IsBridgeEastWest && cellptr->Adjacent_Cell(FACING_W).IsUnderBridge)) {
 
-				((AircraftClass &)*this).HeightAGL = BRIDGE_LEPTON_HEIGHT;
+				self.Position.Z = ground_z + BRIDGE_LEPTON_HEIGHT;
 				shadow.Y -= TacticalMap->Z_Lepton_To_Pixel(BRIDGE_LEPTON_HEIGHT);
 			} else {
 				draw_on_ground = true;
@@ -445,7 +406,7 @@ void AircraftClass::Draw_It(Point2D const & xpoint, Rect const & cliprect) const
 		}
 
 		if (draw_on_ground) {
-			((AircraftClass &)*this).HeightAGL = 0;
+			self.Position.Z = ground_z;
 		}
 
 		/*
@@ -455,8 +416,7 @@ void AircraftClass::Draw_It(Point2D const & xpoint, Rect const & cliprect) const
 		matrix = Locomotion->Shadow_Matrix(&key);
 		Draw_Voxel_Shadow(Class->Voxel, 0, key, &Class->ShadowVoxelIndex, cliprect, shadow, Get_Isometric_View_Matrix() * matrix, true);
 
-		((AircraftClass &)*this).HeightAGL = height;
-		((AircraftClass &)*this).IsOccupyingCell = occupies_cell;
+		self.Position.Z = flying_z;
 
 		TacticalMap->Add_To_Selectables((AircraftClass *)this, point);
 
@@ -656,7 +616,7 @@ void AircraftClass::AI(void)
 		}
 	}
 
-	if (House->Is_Ally(PlayerPtr) && SightTimer == 0) {
+	if (SightTimer == 0) {
 		Look();
 		SightTimer = TICKS_PER_SECOND;
 	}
@@ -668,8 +628,8 @@ void AircraftClass::AI(void)
 	}
 
 	if (Cargo.Is_Something_Attached() && Class->IsCarryall) {
-		Cargo.Attached_Object()->PrimaryFacing = SecondaryFacing;
-		Cargo.Attached_Object()->SecondaryFacing = SecondaryFacing;
+		Cargo.Attached_Object()->PrimaryFacing.Set(SecondaryFacing.Current());
+		Cargo.Attached_Object()->SecondaryFacing.Set(SecondaryFacing.Current());
 		Cargo.Attached_Object()->PositionCoord = PositionCoord;
 	}
 }
@@ -856,7 +816,7 @@ int AircraftClass::Do_MISSION_UNLOAD(void)
 						Map.Place_Down(PositionCell, this);
 
 						if (!unit->IsInTransport) {
-							if (unit->Team != NULL) {
+							if (unit->Team != NULL && Team != NULL) {
 								Team->Add(unit);
 							}
 						}
@@ -962,7 +922,7 @@ int AircraftClass::Do_MISSION_RETREAT(void)
 		default:
 			break;
 	}
-	return(MissionControl[Mission].Normal_Delay() + Random_Pick(0, 2));
+	return(Rule->MissionControl[Mission].Normal_Delay() + Random_Pick(0, 2));
 #endif
 }
 
@@ -1086,9 +1046,9 @@ int AircraftClass::Paradrop_Cargo(void)
  * HISTORY:                                                                                    *
  *   03/19/1995 JLB : Created.                                                                 *
  *=============================================================================================*/
-static inline bool Aircraft_Fire_Shrouded(Coord const & coord)
+static inline bool Aircraft_Fire_Shrouded(Coord const & coord, HouseClass const * house)
 {
-	return(Map.Is_Shrouded(coord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)));
+	return(Map.Is_Shrouded(coord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), house));
 }
 
 
@@ -1146,13 +1106,14 @@ BulletClass * AircraftClass::Fire_At(AbstractClass * target, int which)
 			bullet->Velocity.Set_Speed(PrimaryWeapon->MaxSpeed);
 		}
 
-		if (House->Is_Player_Control()) {
-			if (Map.Is_Shrouded(PositionCoord) ||
-				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, 2 * CELL_LEPTON_H)) ||
-				Map.Is_Shrouded(PositionCoord + Coord(-2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)) ||
-				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)) ||
-				Aircraft_Fire_Shrouded(PositionCoord) ||
-				Map.Is_Shrouded(target->Center_Coord())) {
+		HouseClass const * viewer = House->Player_View();
+		if (viewer != NULL) {
+			if (Map.Is_Shrouded(PositionCoord, viewer) ||
+				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, 2 * CELL_LEPTON_H), viewer) ||
+				Map.Is_Shrouded(PositionCoord + Coord(-2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), viewer) ||
+				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), viewer) ||
+				Aircraft_Fire_Shrouded(PositionCoord, viewer) ||
+				Map.Is_Shrouded(target->Center_Coord(), viewer)) {
 				Map.Sight_From(PositionCoord, Rule->AttackingAircraftSightRange, House);
 			}
 		}
@@ -1211,8 +1172,8 @@ ResultType AircraftClass::Take_Damage(int & damage, int distance, WarheadTypeCla
 					ParticleSystemClass * psys = new ParticleSystemClass(Rule->DefaultFirestormExplosionSystem, Center_Coord(), NULL, this);
 					psys->Sparks_To_Use_Random_Direction();
 				}
-			} else if (Class->Explosion.Count() > 0) {
-				new AnimClass(Class->Explosion.Pick(Scen->RandomNumber), Target_Coord());
+			} else if (Class->Explosion_Set().Count() > 0) {
+				new AnimClass(Class->Explosion_Set().Pick(Scen->RandomNumber), Target_Coord());
 			}
 
 #if OBSOLETE
@@ -1396,8 +1357,7 @@ void AircraftClass::Drop_Off_Cargo(void)
 		unit->IsOnBridge = false;
 	}
 
-	unit->Locomotion.Release();
-	unit->Locomotion = ILocomotionPtr(unit->TClass->Locomotor);
+	unit->Locomotion = Create_Locomotor(unit->TClass->Locomotor);
 	unit->Locomotion->Link_To_Object(unit);
 
 	if (!unit->Unlimbo(coord)) {
@@ -1456,7 +1416,8 @@ int AircraftClass::Do_MISSION_MOVE_Carryall(void)
 				!Cargo.Is_Something_Attached() &&
 				House->Is_Ally(target) &&
 				(!target->Is_Techno() || target->Owner_HouseClass()->Is_Ally(this))
-				&& target->RTTI == RTTI_UNIT) {
+				&& target->RTTI == RTTI_UNIT
+				&& ((UnitClass *)target)->Class->IsTotable) {
 				DebugString("Do_MISSION_MOVE_Carryall - VALIDATE_LZ - target != NULL\n");
 				if (Contact_With_Whom() != target) {
 					Transmit_Message(RADIO_OVER_OUT);
@@ -2019,11 +1980,11 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
 {
 	ActionType action = BASECLASS::What_Action(target, disallow_force);
 
-	if (Class->IsCarryall && House->Is_Player_Control()) {
+	if (Class->IsCarryall && House->Is_Player_Commanded()) {
 		if (action == ACTION_SELECT || action == ACTION_NONE) {
 			if (House->Is_Ally(target)) {
 				if (!target->Is_Techno() || target->Owner_HouseClass()->Is_Ally(this)) {
-					if (!Cargo.Is_Something_Attached() && target->RTTI == RTTI_UNIT) {
+					if (!Cargo.Is_Something_Attached() && target->RTTI == RTTI_UNIT && ((UnitClass const *)target)->Class->IsTotable) {
 						action = ACTION_TOTE;
 					}
 				}
@@ -2050,7 +2011,7 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
 	/*
 	**	Special return to friendly repair factory action.
 	*/
-	if (House->Is_Player_Control() && (action == ACTION_SELECT || action == ACTION_MOVE) && target->RTTI == RTTI_BUILDING) {
+	if (House->Is_Player_Commanded() && (action == ACTION_SELECT || action == ACTION_MOVE) && target->RTTI == RTTI_BUILDING) {
 		BuildingClass * building = (BuildingClass *)target;
 		if ((building->Class->IsCanUnitRepair || building->Class->IsHelipad) && !building->In_Radio_Contact() && !building->Cargo.Is_Something_Attached()) {
 			if (((AircraftClass *)this)->Transmit_Message(RADIO_CAN_LOAD, building) == RADIO_ROGER) {
@@ -2093,7 +2054,7 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
  *=============================================================================================*/
 ActionType AircraftClass::What_Action(Cell const & cell, bool check_fog, bool disallow_force) const
 {
-	if (!House->Is_Player_Control()) {
+	if (!House->Is_Player_Commanded()) {
 		return(ACTION_NONE);
 	}
 
@@ -2640,7 +2601,7 @@ AbstractClass * AircraftClass::New_LZ(AbstractClass * oldlz) const
  * HISTORY:                                                                                    *
  *   06/19/1995 JLB : Created.                                                                 *
  *=============================================================================================*/
-RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageType message, int & param)
+RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageType message, intptr_t & param)
 {
 	AbstractClass * target;
 
@@ -2705,7 +2666,7 @@ RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageT
 		**	entered the transport.
 		*/
 		case RADIO_IM_IN:
-			if (Cargo.How_Many() == Class->Max_Passengers()) {
+			if (Cargo.Total_Size() >= Class->Max_Passengers()) {
 				Door.Close_Door(Class->DeployTime);
 			}
 
@@ -2723,7 +2684,7 @@ RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageT
 		**	to the impatient unit.
 		*/
 		case RADIO_DOCKING:
-			if (Class->Max_Passengers() > 0 && Cargo.How_Many() < Class->Max_Passengers()) {
+			if (Class->Max_Passengers() > 0 && Can_Fit_Passenger(from)) {
 				BASECLASS::Receive_Message(from, message, param);
 
 				if (!Locomotion->Is_Moving()) {
@@ -2741,7 +2702,7 @@ RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageT
 						**	already at the staging location, then tell it to move onto the transport
 						**	directly.
 						*/
-						param = (int)this;
+						param = (intptr_t)this;
 						if (Transmit_Message(RADIO_MOVE_HERE, param, from) != RADIO_ROGER) {
 							Transmit_Message(RADIO_OVER_OUT, from);
 						} else {
@@ -2758,7 +2719,8 @@ RadioMessageType AircraftClass::Receive_Message(RadioClass * from, RadioMessageT
 		*/
 		case RADIO_CAN_LOAD:
 			if (Class->Max_Passengers() == 0 || from == NULL || !House->Is_Ally(from)) return(RADIO_STATIC);
-			if (Cargo.How_Many() < Class->Max_Passengers()) {
+			if (from->RTTI == RTTI_UNIT && !Class->IsVehicleTransport) return(RADIO_STATIC);
+			if (Can_Fit_Passenger(from)) {
 				return(RADIO_ROGER);
 			}
 			return(RADIO_NEGATIVE);
@@ -2847,7 +2809,7 @@ MoveType AircraftClass::Can_Enter_Cell(CellClass const * cell, FacingType, int c
 		if (!cell->Is_Clear_To_Move(SPEED_WINGED, false, false)) return(MOVE_NO);
 	}
 
-	if (Session.Type == GAME_NORMAL && IsOwnedByPlayer && !IsALoaner && Map.Is_Shrouded(cell->Center_Coord())) {
+	if (Session.Type == GAME_NORMAL && IsOwnedByPlayer && !IsALoaner && Map.Is_Shrouded(cell->Center_Coord(), House)) {
 		return(MOVE_NO);
 	}
 
@@ -2903,7 +2865,7 @@ AbstractClass * AircraftClass::Good_Fire_Location(AbstractClass * target) const
 				Coord newcoord = Move_Coord(tcoord, (Dir256)face, r);
 				Cell newcell = newcoord.As_Cell();
 
-				if (Map.In_Local_Radar(newcell) && (Session.Type != GAME_NORMAL || Map[newcell].IsVisible) && Cell_Seems_Ok(newcell, true)) {
+				if (Map.In_Local_Radar(newcell) && (Session.Type != GAME_NORMAL || Map[newcell].IsVisible[PlayerPtr]) && Cell_Seems_Ok(newcell, true)) {
 					int dist;
 					if (altcoord != COORD_NONE) {
 						dist = Point2D(newcoord).Distance_To(Point2D(altcoord));
@@ -2969,7 +2931,7 @@ bool AircraftClass::Cell_Seems_Ok(Cell const & cell, bool strict) const
 		return(true);
 	}
 
-	bool is_toting = (Class->IsCarryall && NavCom != NULL && NavCom->RTTI == RTTI_UNIT);
+	bool is_toting = (Class->IsCarryall && NavCom != NULL && NavCom->RTTI == RTTI_UNIT && ((UnitClass const *)NavCom)->Class->IsTotable);
 
 	/*
 	**	Make sure that no other aircraft are heading to the selected location. If they
@@ -3741,7 +3703,9 @@ LayerType AircraftClass::In_Which_Layer(void) const
  *=============================================================================================*/
 void AircraftClass::Look(bool incremental, bool dont_map)
 {
-	assert(!IsInLimbo);
+	if (IsInLimbo) {
+		return;
+	}
 
 	int sight_range = Class->SightRange;
 	if (HeightAGL == 0) {
@@ -3830,7 +3794,6 @@ void AircraftClass::Write_INI(CCINIClass & ini)
 void AircraftClass::Read_INI(CCINIClass const & ini)
 {
 	AircraftClass	* air;      // Working unit pointer.
-	HousesType		inhouse;    // Unit house.
 	AircraftType	classid;    // Unit class.
 	char				buf[128];
 
@@ -3841,12 +3804,8 @@ void AircraftClass::Read_INI(CCINIClass const & ini)
 
 		ini.Get_String(INI_NAME, entry, NULL, buf, sizeof(buf));
 
-		inhouse = HouseTypeClass::From_Name(strtok(buf, ","));
-		if (inhouse != HOUSE_NONE) {
-			HouseClass * inhousep = House_From_HousesType(inhouse);
-			if (inhousep == NULL) {
-				continue;
-			}
+		HouseClass * inhousep = House_From_Name(strtok(buf, ","));
+		if (inhousep != NULL) {
 			classid = AircraftTypeClass::From_Name(strtok(NULL, ","));
 
 			if (classid != AIRCRAFT_NONE) {
@@ -3934,8 +3893,8 @@ void AircraftClass::Read_INI(CCINIClass const & ini)
 /// again once that identity has arrived.
 /// </summary>
 /// <param name="stream">The stream to read this object from.</param>
-/// <returns>Returns with S_OK if the aircraft was loaded successfully.</returns>
-HRESULT STDMETHODCALLTYPE AircraftClass::Load(IStream * stream)
+/// <returns>bool; Was the record read whole?</returns>
+bool AircraftClass::Load(SaveStreamClass & stream)
 {
 	TargetTracker.Remove_Index(Fetch_ID());
 	return(BASECLASS::Load(stream));
@@ -3953,8 +3912,6 @@ void AircraftClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(Class);
 	stream.Serialize(IsToSpendAmmo);
 	stream.Serialize(Passenger);
-	stream.Serialize(IsKamikaze);
-	stream.Serialize(field_35B);
 	stream.Serialize(IsLockedStraight);
 	stream.Serialize(SightTimer);
 	stream.Serialize(AttacksRemaining);
@@ -4000,11 +3957,13 @@ bool AircraftClass::Ready_To_Commence(void)
 void AircraftClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
+	if (Class != NULL) crc(Class->Fetch_ID());
+	crc(IsToSpendAmmo);
 	crc(Passenger);
-	crc(IsKamikaze);
-	crc(field_35B);
+	crc(IsLockedStraight);
 	crc((int)SightTimer);
 	crc(AttacksRemaining);
+	crc(IsReadyToCommence);
 }
 
 
@@ -4031,7 +3990,7 @@ void AircraftClass::Detach(AbstractClass const * target, bool all)
 /// can pick up or set down its cargo.
 /// </summary>
 /// <returns>Returns with the height above ground level to settle at.</returns>
-LONG STDMETHODCALLTYPE AircraftClass::Landing_Altitude(void)
+LONG AircraftClass::Landing_Altitude(void)
 {
 	if (Class->IsCarryall && !Cargo.Is_Something_Attached() && In_Radio_Contact()) {
 		BuildingClass * bptr = (BuildingClass *)Contact_With_Whom();
@@ -4059,7 +4018,7 @@ LONG STDMETHODCALLTYPE AircraftClass::Landing_Altitude(void)
 /// while loaded, or settles into the default parked pose.
 /// </summary>
 /// <returns>Returns with the facing to land at.</returns>
-LONG STDMETHODCALLTYPE AircraftClass::Landing_Direction(void)
+LONG AircraftClass::Landing_Direction(void)
 {
 	TechnoClass * tptr = Contact_With_Whom();
 	if (tptr != NULL) {
@@ -4078,7 +4037,7 @@ LONG STDMETHODCALLTYPE AircraftClass::Landing_Direction(void)
 /// empty one.
 /// </summary>
 /// <returns>Returns with true if there is cargo aboard this aircraft.</returns>
-BOOL STDMETHODCALLTYPE AircraftClass::Is_Loaded(void)
+BOOL AircraftClass::Is_Loaded(void)
 {
 	return(Cargo.Is_Something_Attached());
 }
@@ -4090,7 +4049,7 @@ BOOL STDMETHODCALLTYPE AircraftClass::Is_Loaded(void)
 /// from a hover. Only a visible and unguided projectile is suited to strafing.
 /// </summary>
 /// <returns>Returns with true if the aircraft should make strafing attack runs.</returns>
-LONG STDMETHODCALLTYPE AircraftClass::Is_Strafe(void)
+LONG AircraftClass::Is_Strafe(void)
 {
 	const WeaponDataStruct * data = Get_Class_Weapon_Data(0);
 	if (data == NULL) {
@@ -4116,7 +4075,7 @@ LONG STDMETHODCALLTYPE AircraftClass::Is_Strafe(void)
 /// to an attack run.
 /// </summary>
 /// <returns>Returns with true if the aircraft must hold its present heading.</returns>
-LONG STDMETHODCALLTYPE AircraftClass::Is_Locked(void)
+LONG AircraftClass::Is_Locked(void)
 {
 	return(IsLockedStraight);
 }
@@ -4235,18 +4194,9 @@ RTTIType AircraftClass::Fetch_RTTI(void) const
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is part of the persistence support. The save/load machinery uses the
-/// class identifier to recreate an object of the correct type when a game is restored.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE AircraftClass::GetClassID(CLSID * retval)
+ClassID AircraftClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_AircraftClass;
-	return(S_OK);
+	return(ClassID_AircraftClass);
 }
 
 

@@ -39,7 +39,6 @@
  *   WeaponTypeClass::Allowed_Threats -- Determine what threats this weapon can address.       *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "weapon.h"
@@ -55,7 +54,6 @@
 #include "psystype.h"
 #include "rules.h"
 #include "savestream.h"
-#include "session.h"
 #include "sun.h"
 #include "swizzle.h"
 #include "tracker.h"
@@ -220,12 +218,6 @@ bool WeaponTypeClass::Read_INI(CCINIClass const & ini)
 		WarheadPtr = TGet_Class(ini, IniName, "Warhead", WarheadPtr);
 		Bullet = TGet_Class(ini, IniName, "Projectile", Bullet);
 
-		if (Session.Type != GAME_NORMAL) {
-			if (strcmp(IniName, "155mm") == 0) {
-				ROF = 150;
-				Attack = 115;
-			}
-		}
 		return(true);
 	}
 	return(false);
@@ -338,11 +330,6 @@ void WeaponTypeClass::Compute_CRC(CRCEngine &crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 	crc(AmbientDamage);
-	crc(IsSonic);
-	crc(IsTurboBoosted);
-	crc(IsSupressed);
-	crc(IsCamera);
-	crc(IsLaser);
 	crc(Burst);
 	if (Bullet != NULL) crc(Bullet->Fetch_ID());
 	crc(Attack);
@@ -350,31 +337,36 @@ void WeaponTypeClass::Compute_CRC(CRCEngine &crc) const
 	if (WarheadPtr != NULL) crc(WarheadPtr->Fetch_ID());
 	crc(ROF);
 	crc(Range);
-	crc(Sound.Count());
+	crc(ProjectileRange);
+	for (int i = 0; i < ARRAY_SIZE(BurstDelay); i++) {
+		crc(BurstDelay[i]);
+	}
+	crc(MinimumRange);
 	crc(Anim.Count());
+	for (int i = 0; i < Anim.Count(); i++) {
+		if (Anim[i] != NULL) crc(Anim[i]->Fetch_ID());
+	}
+	if (AttachedParticleSystem != NULL) crc(AttachedParticleSystem->Fetch_ID());
 	crc(UseFireParticles);
+	crc(UseSparkParticles);
+	crc(IsRailgun);
 	crc(IsLobber);
+	crc(IsBright);
 	crc((char)LaserDuration);
 	crc(IsBigLaser);
-	crc(IsRailgun);
+	crc(IsSonic);
+	crc(IsTurboBoosted);
+	crc(IsSupressed);
+	crc(IsCamera);
 	crc(IsElectric);
-	crc(IsBright);
-	crc(UseSparkParticles);
+	crc(IsLaser);
+	crc(IsIonSensitive);
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// This routine is used by the persistence machinery to recognize what kind of object it
-/// is about to load back.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE WeaponTypeClass::GetClassID(CLSID * retval)
+ClassID WeaponTypeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_WeaponTypeClass;
-	return(S_OK);
+	return(ClassID_WeaponTypeClass);
 }
 
 

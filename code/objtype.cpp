@@ -25,6 +25,7 @@
 #include "builtype.h"
 #include "ccfile.h"
 #include "coord.h"
+#include "crc.h"
 #include "globals.h"
 #include "house.h"
 #include "mixfile.h"
@@ -294,6 +295,31 @@ void ObjectTypeClass::One_Time(void)
 }
 
 
+/// <summary>
+/// Can the building produce this type for the house, busy or not?
+/// </summary>
+/// <param name="needsnopower">Must the factory be powered?</param>
+/// <param name="legal">Must the house also meet the prerequisites and tech level?</param>
+bool ObjectTypeClass::Can_Be_Built_At(BuildingClass const * building, bool needsnopower, bool legal, HouseClass const * house) const
+{
+	if (building->IsInLimbo || building->House != house || building->Class->ToBuild != RTTI) {
+		return(false);
+	}
+	if ((needsnopower && !building->IsOn) || building->Mission == MISSION_DECONSTRUCTION || building->MissionQueue == MISSION_DECONSTRUCTION) {
+		return(false);
+	}
+	if (legal && building->House->Can_Build(this, true, true) <= 0) {
+		return(false);
+	}
+
+	int const ownable = Get_Ownable();
+	if ((building->Class->Get_Ownable() & ownable) == 0) {
+		return(false);
+	}
+	return(!Rule->BuildConst.Is_In_List(building->Class) || Rule->IsMultiMCV || (building->ActLike != HOUSE_NONE && ((1L << building->ActLike) & ownable) != 0));
+}
+
+
 /***********************************************************************************************
  * ObjectTypeClass::Who_Can_Build_Me -- Determine what building can build this object type.    *
  *                                                                                             *
@@ -323,20 +349,12 @@ BuildingClass * ObjectTypeClass::Who_Can_Build_Me(bool intheory, bool needsnopow
 {
 	BuildingClass * freebuilding = NULL;
 	BuildingClass * anybuilding = NULL;
-	int ownable = Get_Ownable();
 
 	for (int index = 0; index < Buildings.Count(); index++) {
 		BuildingClass * building = Buildings[index];
 		assert(building != NULL);
 
-		if (!building->IsInLimbo &&
-			building->House == house &&
-			building->Class->ToBuild == RTTI &&
-			(!needsnopower || building->IsOn) &&
-			building->Mission != MISSION_DECONSTRUCTION && building->MissionQueue != MISSION_DECONSTRUCTION &&
-			(!legal || building->House->Can_Build(this, true, true) > 0) &&
-			(building->Class->Get_Ownable() & ownable) &&
-			(building->Class != Rule->BuildConst[0] || (1L << building->ActLike) & ownable)) {
+		if (Can_Be_Built_At(building, needsnopower, legal, house)) {
 
 			/*
 			**	HACK ALERT: Helipads can build aircraft and airstrips can build
@@ -587,33 +605,9 @@ void ObjectTypeClass::Fetch_Normal_Image(void)
 	_makepath(fullname, NULL, NULL, GraphicName, ".SHP");
 
 	if (IsTheater) {
-		_makepath(fullname, NULL, NULL, GraphicName, Theaters[Scen->Theater].Suffix);
+		_makepath(fullname, NULL, NULL, GraphicName, TheaterClass::As_Reference(Scen->Theater).Suffix);
 	} else if (IsNewTheater) {
-		TheaterType theater = Scen->Theater;
-		char prefix[4];
-
-		if (theater != THEATER_NONE) {
-			strncpy(prefix, fullname, 2);
-			prefix[2] = 0;
-			if (stricmp(prefix, "ga") == 0 ||
-				stricmp(prefix, "na") == 0 ||
-				stricmp(prefix, "gt") == 0 ||
-				stricmp(prefix, "nt") == 0 ||
-				stricmp(prefix, "ca") == 0 ||
-				stricmp(prefix, "ct") == 0)
-			{
-				switch (theater) {
-					case THEATER_TEMPERATE:
-						fullname[1] = 'T';
-						break;
-					case THEATER_SNOW:
-						fullname[1] = 'A';
-						break;
-					default:
-						break;
-				}
-			}
-		}
+		Theater_Naming_Convention(fullname, Scen->Theater);
 	}
 
 	ShapeSet const * image = (ShapeSet const *)MFCD::Retrieve(fullname);
@@ -661,10 +655,6 @@ bool ObjectTypeClass::Read_INI(CCINIClass const & ini)
 		IsTheater = ArtINI.Get_Bool(GraphicName, "Theater", IsTheater);
 		IsNewTheater = ArtINI.Get_Bool(GraphicName, "NewTheater", IsNewTheater);
 
-		if (!stricmp(IniName, "HMEC")) {
-			MaxStrength = 1200;
-		}
-
 		IsVoxel = ArtINI.Get_Bool(GraphicName, "Voxel", IsVoxel);
 		if (!IsVoxel) {
 			Fetch_Normal_Image();
@@ -683,35 +673,22 @@ bool ObjectTypeClass::Read_INI(CCINIClass const & ini)
 
 /// <summary>
 /// Converts an artwork name to the current theater's spelling.
-/// This routine handles the new theater naming convention, where the second letter of a
-/// structure's artwork name selects the temperate or the snow version of the art. Names
-/// that do not follow the convention are left untouched.
+/// Only a name whose second letter is already some theater's image letter follows this
+/// convention, so the civilian artwork that carries NewTheater= in error is left alone.
 /// </summary>
 /// <param name="name">The artwork name to adjust in place.</param>
 void ObjectTypeClass::Theater_Naming_Convention(char * name, TheaterType theater) const
 {
-	char prefix[4];
+	char letter = TheaterClass::As_Reference(theater).ImageLetter;
 
-	if (theater != THEATER_NONE) {
-		strncpy(prefix, name, 2);
-		prefix[2] = 0;
-		if (stricmp(prefix, "ga") == 0 ||
-			stricmp(prefix, "na") == 0 ||
-			stricmp(prefix, "gt") == 0 ||
-			stricmp(prefix, "nt") == 0 ||
-			stricmp(prefix, "ca") == 0 ||
-			stricmp(prefix, "ct") == 0)
-		{
-			switch (theater) {
-				case THEATER_TEMPERATE:
-					name[1] = 'T';
-					break;
-				case THEATER_SNOW:
-					name[1] = 'A';
-					break;
-				default:
-					break;
-			}
+	if (letter == '\0' || name[0] == '\0' || name[1] == '\0') {
+		return;
+	}
+
+	for (int index = 0; index < Theaters.Count(); index++) {
+		if (toupper((unsigned char)name[1]) == toupper((unsigned char)Theaters[index]->ImageLetter)) {
+			name[1] = letter;
+			return;
 		}
 	}
 }
@@ -754,6 +731,24 @@ void ObjectTypeClass::Serialize(SaveStreamClass & stream)
 	// AuxVoxelIndex
 	// ShadowVoxelIndex
 	// AuxVoxel2Index
+}
+
+
+void ObjectTypeClass::Compute_CRC(CRCEngine & crc) const
+{
+	BASECLASS::Compute_CRC(crc);
+	crc((int)Armor);
+	crc(MaxStrength);
+	crc(IsCrushable);
+	crc(IsStealthy);
+	crc(IsSelectable);
+	crc(IsLegalTarget);
+	crc(IsInsignificant);
+	crc(IsImmune);
+	crc(IsSentient);
+	crc(IsFootprint);
+	crc(IsVoxel);
+	crc(IsIgnoresFirestorm);
 }
 
 

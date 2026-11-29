@@ -47,9 +47,11 @@
 #include "_timer.h"
 #include "dbgprint.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <sys\timeb.h>
+#include <limits>
 
 
 /*
@@ -60,6 +62,25 @@ char const * ConnectionClass::Commands[PACKET_COUNT] = {
 	"NDATA",
 	"ACK"
 };
+
+namespace {
+
+NetTiming::Milliseconds Ticks_To_Milliseconds(unsigned int ticks)
+{
+	std::uint64_t const milliseconds = (static_cast<std::uint64_t>(ticks) * 1000 + TIMER_SECOND - 1) / TIMER_SECOND;
+	if (milliseconds > std::numeric_limits<NetTiming::Milliseconds>::max()) {
+		return(std::numeric_limits<NetTiming::Milliseconds>::max());
+	}
+	return(static_cast<NetTiming::Milliseconds>(milliseconds));
+}
+
+
+NetTiming::Milliseconds Legacy_Connection_Timeout(unsigned int ticks)
+{
+	return(std::clamp(Ticks_To_Milliseconds(ticks), NetTiming::MINIMUM_CONNECTION_TIMEOUT, NetTiming::MAXIMUM_CONNECTION_TIMEOUT));
+}
+
+}
 
 
 /***************************************************************************
@@ -76,6 +97,7 @@ char const * ConnectionClass::Commands[PACKET_COUNT] = {
  *      timeout         the max amount of time before we give up on a packet*
  *                     (-1 means retry forever, based on this parameter)   *
  *      extralen         max size of app-specific extra bytes (optional)   *
+ *      clock            monotonic millisecond clock (default if NULL)     *
  *                                                                         *
  * OUTPUT:                                                                 *
  *      none.                                                              *
@@ -88,7 +110,7 @@ char const * ConnectionClass::Commands[PACKET_COUNT] = {
  *=========================================================================*/
 ConnectionClass::ConnectionClass (int numsend, int numreceive,
 	int maxlen, unsigned short magicnum, unsigned int retry_delta,
-	unsigned int max_retries, unsigned int timeout, int extralen)
+	unsigned int max_retries, unsigned int timeout, int extralen, NetTiming::MillisecondClock const * clock)
 {
 	/*------------------------------------------------------------------------
 	Compute our maximum packet length
@@ -115,6 +137,7 @@ ConnectionClass::ConnectionClass (int numsend, int numreceive,
 	Set the timeout for this connection.
 	------------------------------------------------------------------------*/
 	Timeout = timeout;
+	MillisecondTime = clock != nullptr ? clock : &NetTiming::Default_Clock();
 
 	/*------------------------------------------------------------------------
 	Allocate the packet staging buffer.  This will be used to
@@ -129,6 +152,7 @@ ConnectionClass::ConnectionClass (int numsend, int numreceive,
 	is 0, the CommBufferClass ignores this parameter.
 	------------------------------------------------------------------------*/
 	Queue = new CommBufferClass (numsend, numreceive, MaxPacketLen, extralen);
+	memset(DroppedPackets, 0, sizeof(DroppedPackets));
 
 }	/* end of ConnectionClass */
 
@@ -186,9 +210,12 @@ void ConnectionClass::Init (void)
 	PercentLost = 0;
 	MissedOverall = 0;
 	MissedMagic = 0;
+	memset(DroppedPackets, 0, sizeof(DroppedPackets));
 
 	LastSeqID = 0xffffffff;
 	LastReadID = 0xffffffff;
+	RoundTripEstimator.Reset();
+	IsBad = false;
 
 	Queue->Init();
 
@@ -219,6 +246,15 @@ void ConnectionClass::Init (void)
  *=========================================================================*/
 int ConnectionClass::Send_Packet (void * buf, int buflen, int ack_req)
 {
+	if (buf == NULL || buflen <= 0) {
+		Record_Packet_Drop(CONNECTION_DROP_EMPTY_DATA);
+		return(0);
+	}
+	if (buflen > MaxPacketLen - (int)sizeof(CommHeaderType)) {
+		Record_Packet_Drop(CONNECTION_DROP_OVERSIZED_DATA);
+		return(0);
+	}
+
 	/*------------------------------------------------------------------------
 	Set the magic # for the packet
 	------------------------------------------------------------------------*/
@@ -276,19 +312,34 @@ int ConnectionClass::Send_Packet (void * buf, int buflen, int ack_req)
  *=========================================================================*/
 int ConnectionClass::Receive_Packet (void * buf, int buflen)
 {
+	CommHeaderType packet_header;   // packet header
 	CommHeaderType *packet;         // ptr to packet header
 	SendQueueType *send_entry;      // ptr to send entry header
 	ReceiveQueueType *rec_entry;    // ptr to recv entry header
-	CommHeaderType *entry_data;     // ptr to queue entry data
 	CommHeaderType ackpacket;       // ACK packet to send
 	int i;
 	int save_packet = 1;									// 0 = this is a resend
 	int found;
 
+	std::span<std::byte const> packet_bytes;
+	if (buf != NULL && buflen > 0) {
+		packet_bytes = {static_cast<std::byte const *>(buf), static_cast<std::size_t>(buflen)};
+	}
+	NetAdmission::ConnectionResult const admission = NetAdmission::Admit_Connection_Packet(
+		packet_bytes, sizeof(CommHeaderType), static_cast<std::size_t>(MaxPacketLen));
+	if (!admission.Succeeded()) {
+		Record_Admission_Drop(admission.ErrorCode, admission.Code);
+		return(1);
+	}
+
+	packet_header.MagicNumber = admission.Magic;
+	packet_header.Code = admission.Code;
+	packet_header.PacketID = admission.PacketID;
+	packet = &packet_header;
+
 	/*------------------------------------------------------------------------
 	Check the magic #
 	------------------------------------------------------------------------*/
-	packet = (CommHeaderType *)buf;
 	if (packet->MagicNumber != MagicNum) {
 		MissedMagic++;
 		return(0);
@@ -309,13 +360,19 @@ int ConnectionClass::Receive_Packet (void * buf, int buflen)
 			If ptr is valid, get ptr to its data
 			..................................................................*/
 			if (send_entry != NULL) {
-				entry_data = (CommHeaderType *)send_entry->Buffer;
+				std::span<std::byte const> entry_bytes;
+				if (send_entry->Buffer != NULL && send_entry->BufLen > 0) {
+					entry_bytes = {reinterpret_cast<std::byte const *>(send_entry->Buffer),
+						static_cast<std::size_t>(send_entry->BufLen)};
+				}
+				NetAdmission::ConnectionResult const entry = NetAdmission::Admit_Connection_Packet(
+					entry_bytes, sizeof(CommHeaderType), static_cast<std::size_t>(MaxPacketLen));
 
 				/*...............................................................
 				If ACK is for this entry, mark it
 				...............................................................*/
-				if (packet->PacketID==entry_data->PacketID &&
-					entry_data->Code == PACKET_DATA_ACK) {
+				if (entry.Succeeded() && packet->PacketID == entry.PacketID &&
+					entry.Code == PACKET_DATA_ACK) {
 					send_entry->IsACK = 1;
 					break;
 				}
@@ -378,14 +435,19 @@ int ConnectionClass::Receive_Packet (void * buf, int buflen)
 				rec_entry = Queue->Get_Receive(i);
 
 				if (rec_entry) {
-
-					entry_data = (CommHeaderType *)rec_entry->Buffer;
+					std::span<std::byte const> entry_bytes;
+					if (rec_entry->Buffer != NULL && rec_entry->BufLen > 0) {
+						entry_bytes = {reinterpret_cast<std::byte const *>(rec_entry->Buffer),
+							static_cast<std::size_t>(rec_entry->BufLen)};
+					}
+					NetAdmission::ConnectionResult const entry = NetAdmission::Admit_Connection_Packet(
+						entry_bytes, sizeof(CommHeaderType), static_cast<std::size_t>(MaxPacketLen));
 
 					/*...........................................................
 					Packet is found; it's a resend
 					...........................................................*/
-					if (entry_data->Code == PACKET_DATA_ACK &&
-						entry_data->PacketID == packet->PacketID) {
+					if (entry.Succeeded() && entry.Code == PACKET_DATA_ACK &&
+						entry.PacketID == packet->PacketID) {
 						save_packet = 0;
 						break;
 					}
@@ -436,15 +498,22 @@ int ConnectionClass::Receive_Packet (void * buf, int buflen)
 						rec_entry = Queue->Get_Receive(i);
 
 						if (rec_entry) {
-							entry_data = (CommHeaderType *)rec_entry->Buffer;
+							std::span<std::byte const> entry_bytes;
+							if (rec_entry->Buffer != NULL && rec_entry->BufLen > 0) {
+								entry_bytes = {reinterpret_cast<std::byte const *>(rec_entry->Buffer),
+									static_cast<std::size_t>(rec_entry->BufLen)};
+							}
+							NetAdmission::ConnectionResult const entry = NetAdmission::Admit_Connection_Packet(
+								entry_bytes, sizeof(CommHeaderType),
+								static_cast<std::size_t>(MaxPacketLen));
 
 							/*......................................................
 							Entry is found
 							......................................................*/
-							if (entry_data->Code == PACKET_DATA_ACK &&
-								entry_data->PacketID == (LastSeqID + 1)) {
+							if (entry.Succeeded() && entry.Code == PACKET_DATA_ACK &&
+								entry.PacketID == (LastSeqID + 1)) {
 
-								LastSeqID = entry_data->PacketID;
+								LastSeqID = entry.PacketID;
 								found = 1;
 								break;
 							}
@@ -475,6 +544,7 @@ int ConnectionClass::Receive_Packet (void * buf, int buflen)
  *                                                                         *
  * INPUT:                                                                  *
  *      buf      location to store buffer                                  *
+ *      capacity maximum bytes the caller's buffer can store               *
  *      buflen   filled in with length of 'buf'                            *
  *                                                                         *
  * OUTPUT:                                                                 *
@@ -486,12 +556,17 @@ int ConnectionClass::Receive_Packet (void * buf, int buflen)
  * HISTORY:                                                                *
  *   12/20/1994 BR : Created.                                              *
  *=========================================================================*/
-int ConnectionClass::Get_Packet (void * buf, int *buflen)
+int ConnectionClass::Get_Packet (void * buf, int capacity, int *buflen)
 {
 	ReceiveQueueType *rec_entry;    // ptr to receive entry header
-	int packetlen;                  // size of received packet
-	CommHeaderType *entry_data;
 	int i;
+
+	if (buflen != NULL) {
+		(*buflen) = 0;
+	}
+	if (buf == NULL || buflen == NULL || capacity <= 0) {
+		return(0);
+	}
 
 	/*------------------------------------------------------------------------
 	Ensure that we read the packets in order.  LastReadID is the ID of the
@@ -505,39 +580,58 @@ int ConnectionClass::Get_Packet (void * buf, int *buflen)
 		Only read this entry if it hasn't been yet
 		.....................................................................*/
 		if (rec_entry && rec_entry->IsRead==0) {
-
-			entry_data = (CommHeaderType *)rec_entry->Buffer;
+			std::span<std::byte const> entry_bytes;
+			if (rec_entry->Buffer != NULL && rec_entry->BufLen > 0) {
+				entry_bytes = {reinterpret_cast<std::byte const *>(rec_entry->Buffer),
+					static_cast<std::size_t>(rec_entry->BufLen)};
+			}
+			NetAdmission::ConnectionResult const admission = NetAdmission::Admit_Connection_Packet(
+				entry_bytes, sizeof(CommHeaderType), static_cast<std::size_t>(MaxPacketLen));
+			if (!admission.Succeeded()) {
+				rec_entry->IsRead = 1;
+				Record_Admission_Drop(admission.ErrorCode, admission.Code);
+				continue;
+			}
+			if (admission.Code == PACKET_ACK) {
+				rec_entry->IsRead = 1;
+				Record_Packet_Drop(CONNECTION_DROP_INVALID_CODE);
+				continue;
+			}
 
 			/*..................................................................
 			If this is a DATA_ACK packet, its ID must be one greater than
 			the last one we read.
 			..................................................................*/
-			if ( (entry_data->Code == PACKET_DATA_ACK) &&
-				(entry_data->PacketID == (LastReadID + 1))) {
+			if ( (admission.Code == PACKET_DATA_ACK) &&
+				(admission.PacketID == (LastReadID + 1))) {
 
-				LastReadID = entry_data->PacketID;
+				LastReadID = admission.PacketID;
 				rec_entry->IsRead = 1;
 
-				packetlen = rec_entry->BufLen - sizeof(CommHeaderType);
-				if (packetlen > 0) {
-					memcpy(buf, rec_entry->Buffer + sizeof(CommHeaderType),
-						packetlen);
+				NetAdmission::Error const destination = NetAdmission::Validate_Destination(
+					admission.Payload, static_cast<std::size_t>(capacity));
+				if (destination != NetAdmission::Error::NONE) {
+					Record_Admission_Drop(destination, admission.Code);
+					continue;
 				}
-				(*buflen) = packetlen;
+				memcpy(buf, admission.Payload.data(), admission.Payload.size());
+				(*buflen) = static_cast<int>(admission.Payload.size());
 				return(1);
 			}
 			/*..................................................................
 			If this is a DATA_NOACK packet, who cares what the ID is?
 			..................................................................*/
-			else if (entry_data->Code == PACKET_DATA_NOACK) {
+			else if (admission.Code == PACKET_DATA_NOACK) {
 				rec_entry->IsRead = 1;
 
-				packetlen = rec_entry->BufLen - sizeof(CommHeaderType);
-				if (packetlen > 0) {
-					memcpy(buf, rec_entry->Buffer + sizeof(CommHeaderType),
-						packetlen);
+				NetAdmission::Error const destination = NetAdmission::Validate_Destination(
+					admission.Payload, static_cast<std::size_t>(capacity));
+				if (destination != NetAdmission::Error::NONE) {
+					Record_Admission_Drop(destination, admission.Code);
+					continue;
 				}
-				(*buflen) = packetlen;
+				memcpy(buf, admission.Payload.data(), admission.Payload.size());
+				(*buflen) = static_cast<int>(admission.Payload.size());
 				return(1);
 			}
 		}
@@ -546,6 +640,81 @@ int ConnectionClass::Get_Packet (void * buf, int *buflen)
 	return(0);
 
 }	/* end of Get_Packet */
+
+
+namespace {
+
+char const * Packet_Drop_Name(ConnectionClass::PacketDropReasonType reason)
+{
+	switch (reason) {
+		case ConnectionClass::CONNECTION_DROP_SHORT_HEADER: return("connection-short-header");
+		case ConnectionClass::CONNECTION_DROP_INVALID_CODE: return("connection-invalid-code");
+		case ConnectionClass::CONNECTION_DROP_INVALID_LENGTH: return("connection-invalid-length");
+		case ConnectionClass::CONNECTION_DROP_EMPTY_DATA: return("connection-empty-data");
+		case ConnectionClass::CONNECTION_DROP_OVERSIZED_DATA: return("connection-oversized-data");
+		case ConnectionClass::CONNECTION_DROP_OUTPUT_TOO_SMALL: return("connection-output-too-small");
+		default: return("connection-unknown");
+	}
+}
+
+}	// namespace
+
+
+/// <summary>Returns the number of packets rejected for one stable admission reason.</summary>
+unsigned int ConnectionClass::Dropped_Packets(PacketDropReasonType reason) const
+{
+	if (reason < 0 || reason >= CONNECTION_DROP_COUNT) {
+		return(0);
+	}
+
+	return(DroppedPackets[reason]);
+}
+
+
+/// <summary>Records and rate-limits diagnostics for one rejected packet.</summary>
+void ConnectionClass::Record_Packet_Drop(PacketDropReasonType reason)
+{
+	if (reason < 0 || reason >= CONNECTION_DROP_COUNT) {
+		return;
+	}
+
+	unsigned int count = ++DroppedPackets[reason];
+	if (count == 1 || (count & (count - 1)) == 0) {
+		DebugString("Network packet drop [%s]: %u\n", Packet_Drop_Name(reason), count);
+	}
+}
+
+
+/// <summary>Maps one shared admission failure to the connection's stable drop counters.</summary>
+void ConnectionClass::Record_Admission_Drop(NetAdmission::Error error, unsigned char code)
+{
+	switch (error) {
+		case NetAdmission::Error::HEADER_TOO_SHORT:
+		case NetAdmission::Error::DATAGRAM_TOO_SHORT:
+			Record_Packet_Drop(CONNECTION_DROP_SHORT_HEADER);
+			break;
+		case NetAdmission::Error::PACKET_TOO_LARGE:
+		case NetAdmission::Error::DATAGRAM_TOO_LARGE:
+			Record_Packet_Drop(CONNECTION_DROP_OVERSIZED_DATA);
+			break;
+		case NetAdmission::Error::INVALID_PACKET_CODE:
+			Record_Packet_Drop(CONNECTION_DROP_INVALID_CODE);
+			break;
+		case NetAdmission::Error::INVALID_PACKET_LENGTH:
+			Record_Packet_Drop(code == PACKET_ACK
+				? CONNECTION_DROP_INVALID_LENGTH : CONNECTION_DROP_EMPTY_DATA);
+			break;
+		case NetAdmission::Error::DESTINATION_TOO_SMALL:
+			Record_Packet_Drop(CONNECTION_DROP_OUTPUT_TOO_SMALL);
+			break;
+		case NetAdmission::Error::BAD_CRC:
+			Record_Packet_Drop(CONNECTION_DROP_INVALID_LENGTH);
+			break;
+		case NetAdmission::Error::NONE:
+		case NetAdmission::Error::COUNT:
+			break;
+	}
+}
 
 
 /***************************************************************************
@@ -575,11 +744,10 @@ int ConnectionClass::Service (void)
 	been ACK'd yet.  Entries that the app has read, and have been ACK'd,
 	should be removed.
 	------------------------------------------------------------------------*/
-	if ( Service_Send_Queue() && Service_Receive_Queue() ) {
-		return(1);
-	} else {
-		return(0);
-	}
+	int const send_status = Service_Send_Queue();
+	int const receive_status = Service_Receive_Queue();
+	IsBad = !(send_status && receive_status);
+	return(IsBad ? 0 : 1);
 
 }	/* end of Service */
 
@@ -604,7 +772,7 @@ int ConnectionClass::Service_Send_Queue (void)
 	int i;
 	int num_entries;
 	SendQueueType *send_entry;  // ptr to send queue entry
-	CommHeaderType *packet_hdr; // packet header
+	CommHeaderType packet_header; // packet header
 	unsigned int curtime;      // current time
 	int bad_conn = 0;
 
@@ -625,9 +793,15 @@ int ConnectionClass::Service_Send_Queue (void)
 			/*..................................................................
 			Update this queue's response time
 			..................................................................*/
-			packet_hdr = (CommHeaderType *)send_entry->Buffer;
-			if (packet_hdr->Code == PACKET_DATA_ACK) {
-				Queue->Add_Delay(Time() - send_entry->FirstTime);
+			if (send_entry->BufLen >= (int)sizeof(CommHeaderType)) {
+				CommHeaderType header;
+				memcpy(&header, send_entry->Buffer, sizeof(header));
+				if (header.Code == PACKET_DATA_ACK) {
+					Queue->Add_Delay(Time() - send_entry->FirstTime);
+					if (Adaptive_Timing_Enabled()) {
+						RoundTripEstimator.Acknowledge(send_entry->FirstTimeMilliseconds, send_entry->SendCount, *MillisecondTime);
+					}
+				}
 			}
 
 			/*..................................................................
@@ -643,6 +817,18 @@ int ConnectionClass::Service_Send_Queue (void)
 	need it.
 	------------------------------------------------------------------------*/
 	num_entries = Queue->Num_Send();
+	curtime = Time();
+	NetTiming::Milliseconds const current_milliseconds = MillisecondTime->Now();
+	bool const adaptive_channel = Adaptive_Timing_Enabled();
+	bool const adaptive_timing = adaptive_channel && RoundTripEstimator.Has_Sample();
+	bool const timeout_enabled = Timeout != (unsigned int)-1;
+	NetTiming::Milliseconds const connection_timeout = !timeout_enabled
+		? NetTiming::MAXIMUM_CONNECTION_TIMEOUT
+		: (adaptive_timing ? NetTiming::Connection_Timeout(RoundTripEstimator.Smoothed_Rtt(), RoundTripEstimator.Retransmit_Timeout())
+			: (adaptive_channel ? Legacy_Connection_Timeout(Timeout) : Ticks_To_Milliseconds(Timeout)));
+	NetTiming::Milliseconds const base_retry_timeout = adaptive_timing
+		? NetTiming::Initial_Retry_Timeout(RoundTripEstimator.Retransmit_Timeout(), connection_timeout)
+		: Ticks_To_Milliseconds(RetryDelta);
 
 	for (i = 0; i < num_entries; i++) {
 		send_entry = Queue->Get_Send(i);
@@ -651,13 +837,19 @@ int ConnectionClass::Service_Send_Queue (void)
 			continue;
 		}
 
-		/*.....................................................................
-		Only send the message if time has elapsed.  (The message's Time
-		fields are init'd to 0 when a message is queue'd or unqueue'd, so the
-		first time through, the delta time will appear large.)
-		.....................................................................*/
-		curtime = Time();
-		if (curtime - send_entry->LastTime > RetryDelta) {
+		NetTiming::RetransmitState const retransmit_state{
+			send_entry->FirstTimeMilliseconds,
+			send_entry->LastTimeMilliseconds,
+			send_entry->RetransmitTimeoutMilliseconds,
+			send_entry->SendCount
+		};
+		NetTiming::RetryDecision const retry_decision = NetTiming::Evaluate_Retry(
+			retransmit_state, current_milliseconds, base_retry_timeout, connection_timeout, timeout_enabled, adaptive_channel);
+		if (retry_decision.TimedOut) {
+			bad_conn = 1;
+			send_entry->IsUndeliverable = true;
+		}
+		if (retry_decision.Send) {
 
 			/*..................................................................
 			Send the message
@@ -669,20 +861,26 @@ int ConnectionClass::Service_Send_Queue (void)
 			Fill in Time fields
 			..................................................................*/
 			send_entry->LastTime = curtime;
+			send_entry->LastTimeMilliseconds = current_milliseconds;
 			if (send_entry->SendCount==0) {
 				send_entry->FirstTime = curtime;
+				send_entry->FirstTimeMilliseconds = current_milliseconds;
+				send_entry->RetransmitTimeoutMilliseconds = base_retry_timeout;
 
 				/*...............................................................
 				If this is the 1st time we're sending this packet, and it doesn't
 				require an ACK, mark it as ACK'd; then, the next time through,
 				it will just be removed from the queue.
 				...............................................................*/
-				packet_hdr = (CommHeaderType *)send_entry->Buffer;
-				if (packet_hdr->Code == PACKET_DATA_NOACK) {
+				memcpy(&packet_header, send_entry->Buffer, sizeof(packet_header));
+				if (packet_header.Code == PACKET_DATA_NOACK) {
 					send_entry->IsACK = 1;
 				}
 			} else {
 				NumResends++;
+				if (adaptive_channel) {
+					RoundTripEstimator.Note_Retransmit(send_entry->RetransmitTimeoutMilliseconds);
+				}
 			}
 
 			/*..................................................................
@@ -694,12 +892,6 @@ int ConnectionClass::Service_Send_Queue (void)
 			Perform error detection, based on either MaxRetries or Timeout
 			..................................................................*/
 			if (MaxRetries != -1 && send_entry->SendCount > MaxRetries) {
-				bad_conn = 1;
-				send_entry->IsUndeliverable = true;
-			}
-
-			if (Timeout != -1 &&
-				(send_entry->LastTime - send_entry->FirstTime) > Timeout) {
 				bad_conn = 1;
 				send_entry->IsUndeliverable = true;
 			}
@@ -748,7 +940,7 @@ int ConnectionClass::Discard_Undeliverable_Packets(void)
 int ConnectionClass::Service_Receive_Queue (void)
 {
 	ReceiveQueueType *rec_entry;    // ptr to receive entry header
-	CommHeaderType *packet_hdr;     // packet header
+	CommHeaderType packet_header;   // packet header
 	int i;
 
 	/*------------------------------------------------------------------------
@@ -761,13 +953,18 @@ int ConnectionClass::Service_Receive_Queue (void)
 		rec_entry = Queue->Get_Receive(i);
 
 		if (rec_entry->IsRead) {
-			packet_hdr = (CommHeaderType *)(rec_entry->Buffer);
+			if (rec_entry->BufLen < (int)sizeof(packet_header)) {
+				Queue->UnQueue_Receive(NULL, NULL, i, NULL, NULL);
+				i--;
+				continue;
+			}
+			memcpy(&packet_header, rec_entry->Buffer, sizeof(packet_header));
 
-			if (packet_hdr->Code == PACKET_DATA_NOACK) {
+			if (packet_header.Code == PACKET_DATA_NOACK) {
 				Queue->UnQueue_Receive(NULL,NULL,i,NULL,NULL);
 				i--;
 
-			} else if (packet_hdr->PacketID < LastSeqID) {
+			} else if (packet_header.PacketID < LastSeqID) {
 				Queue->UnQueue_Receive(NULL,NULL,i,NULL,NULL);
 				i--;
 			}
@@ -797,6 +994,16 @@ unsigned int ConnectionClass::Time (void)
 {
 	return(TickCount);
 }	/* end of Time */
+
+
+/// <summary>Returns this link's smoothed round trip, or nothing until a clean acknowledgement measures it.</summary>
+std::optional<NetTiming::Milliseconds> ConnectionClass::Smoothed_Round_Trip_MS(void) const
+{
+	if (!RoundTripEstimator.Has_Sample() || RoundTripEstimator.Is_Provisional()) {
+		return(std::nullopt);
+	}
+	return(RoundTripEstimator.Smoothed_Rtt());
+}
 
 
 /***************************************************************************

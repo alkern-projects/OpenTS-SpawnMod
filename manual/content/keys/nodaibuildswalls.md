@@ -1,10 +1,12 @@
 ---
 key: NodAIBuildsWalls
-summary: Lets a computer house named "Nod" close its base plan with the node that runs the perimeter wall planner.
-see_also: ["system:ai-base-building"]
+summary: Seeds the second side's AIBuildsWalls.
+see_also: [AIBuildsWalls, "system:ai-base-building"]
 when_omitted:
   kind: value
   value: "yes"
 ---
 
-Only a house whose country name is "Nod" is tested against this setting, and [`AIBuildsWalls=yes`](/keys/aibuildswalls/) is required as well. A Nod house plans its extra base defenses whatever this setting holds, because [that pass](/systems/ai-base-building/#building-the-plan) tests the house name rather than either wall setting.
+When a rules file sets this key, its value becomes the [`AIBuildsWalls`](/keys/aibuildswalls/#scope-side) setting of the second side listed in [`[Sides]`](/formats/rules-registries/). An `AIBuildsWalls=` in that side's section of the same file overrides it. A file that omits this key leaves the side's value as it was. Nothing else reads the key.
+
+No `[General]` key does the same for the first side; set `AIBuildsWalls=` in its section instead. Computer houses build walls only when both their side's setting and [`AIBuildsWalls`](/keys/aibuildswalls/#scope-global-rules) in `[General]` allow it.

@@ -7,7 +7,6 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "tag.h"
@@ -97,7 +96,7 @@ TagClass::~TagClass(void)
 
 	if (GameActive && ScenarioActive &&
 		Trigger != NULL && Trigger->Class != NULL && Trigger->Class->House != NULL && Class->Is_Allow_Win()) {
-		HouseClass *hptr = House_From_HousesType(Trigger->Class->House->House);
+		HouseClass *hptr = Trigger->Class->House;
 
 		if (hptr->Blockage) hptr->Blockage--;
 		hptr->BorrowedTime = TICKS_PER_SECOND*4;
@@ -333,7 +332,7 @@ void TagClass::Set_Position(Cell cell)
 /// This routine is called when a scenario is torn down so that no tag from the previous
 /// mission survives into the next one.
 /// </summary>
-void TagClass::Init(void)
+void TagClass::Delete_All(void)
 {
 	while (Tags.Count() > 0) {
 		delete Tags[0];
@@ -424,16 +423,9 @@ void TagClass::Detach(AbstractClass const * target, bool all)
 }
 
 
-/// <summary>
-/// Fetches the class identifier that this tag persists under.
-/// </summary>
-/// <param name="retval">Pointer to the identifier to fill in.</param>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE TagClass::GetClassID(CLSID * retval)
+ClassID TagClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_TagClass;
-	return(S_OK);
+	return(ClassID_TagClass);
 }
 
 
@@ -447,10 +439,14 @@ void TagClass::Compute_CRC(CRCEngine & crc) const
 {
 	BASECLASS::Compute_CRC(crc);
 
-	crc(Class->Fetch_ID());
-	if (Trigger != NULL) crc(Trigger->Fetch_ID());
-
+	crc(Class->HeapID);
+	// A trigger is never given an ID, so its type's heap position is hashed, or -1 for none.
+	crc(Trigger != NULL ? Trigger->Class->Fetch_Heap_ID() : -1);
+	crc(AttachCount);
+	crc(CellID.X);
+	crc(CellID.Y);
 	crc(IsToDie);
+	crc(IsCurrentlySprung);
 }
 
 

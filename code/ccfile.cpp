@@ -49,6 +49,7 @@
 #include "mixfile.h"
 
 #include <cassert>
+#include <cstring>
 #include <new>
 
 /***********************************************************************************************
@@ -375,6 +376,38 @@ void CCFileClass::Close(void)
 	new(&Data) ::Buffer;
 	Position = 0;				// Starts at beginning offset.
 	BASECLASS::Close();
+}
+
+
+/// <summary>
+/// Returns true for a file inside a resident mixfile image, which cannot be written, and
+/// otherwise flushes as the base class does.
+/// </summary>
+bool CCFileClass::Flush(void)
+{
+	if (Is_Resident()) {
+		return(true);
+	}
+	return(BASECLASS::Flush());
+}
+
+
+/// <summary>
+/// Assigns a name to this file object and opens it in one operation.
+/// </summary>
+/// <param name="filename">The name of the file to open.</param>
+/// <param name="rights">The access rights to open the file with.</param>
+/// <returns>int; Was the file opened successfully?</returns>
+int CCFileClass::Open(char const * filename, int rights)
+{
+	// A file being written is looked for in the current directory alone, and never in a
+	// mixfile, since nothing can be written into one.
+	if ((rights & WRITE) != 0) {
+		return(CDFileClass::Open(filename, rights));
+	}
+
+	Set_Name(filename);
+	return(Open(rights));
 }
 
 

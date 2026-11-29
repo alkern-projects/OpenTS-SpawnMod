@@ -7,7 +7,6 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
-#define INCLUDE_COM
 #include "always.h"
 
 #include "aitrig.h"
@@ -92,17 +91,9 @@ AITriggerTypeClass::~AITriggerTypeClass(void)
 }
 
 
-/// <summary>
-/// Fetches the class identifier of this object.
-/// The save game system uses this identifier to work out which class to build when the
-/// object is read back in.
-/// </summary>
-/// <returns>Returns with S_OK, or E_POINTER if no destination was supplied.</returns>
-HRESULT STDMETHODCALLTYPE AITriggerTypeClass::GetClassID(CLSID * retval)
+ClassID AITriggerTypeClass::Class_ID(void) const
 {
-	if (retval == NULL) return(E_POINTER);
-	*retval = CLSID_AITriggerTypeClass;
-	return(S_OK);
+	return(ClassID_AITriggerTypeClass);
 }
 
 
@@ -156,9 +147,21 @@ void AITriggerTypeClass::Compute_CRC(CRCEngine & crc) const
 	crc(Type);
 	crc(Scope);
 	crc(TrigHouse);
+	crc(IsEnabled);
 	crc(House);
+	crc(MultiSide);
 	crc(TechLevelNeeded);
-
+	crc(CurWeight);
+	crc(MinWeight);
+	crc(MaxWeight);
+	crc(IsAvailableInSkirmish);
+	crc(IsForBaseDefense);
+	crc(IsEnabledInEasy);
+	crc(IsEnabledInMedium);
+	crc(IsEnabledInHard);
+	if (ConditionObject != NULL) crc(ConditionObject->Fetch_ID());
+	if (TeamTypeOne != NULL) crc(TeamTypeOne->HeapID);
+	if (TeamTypeTwo != NULL) crc(TeamTypeTwo->HeapID);
 	switch (Type) {
 		case AIT_ENEMY_OWNS_X_COND_N:
 		case AIT_HOUSE_OWNS_X_COND_N:
@@ -167,16 +170,8 @@ void AITriggerTypeClass::Compute_CRC(CRCEngine & crc) const
 			crc(Params.Condition);
 			break;
 	}
-
-	crc(CurWeight);
-	crc(MinWeight);
-	crc(MaxWeight);
-	crc(IsAvailableInSkirmish);
-	crc(IsEnabledInEasy);
-	crc(IsEnabledInMedium);
-	crc(IsEnabledInHard);
-	crc(MultiSide);
-	crc(IsForBaseDefense);
+	crc(TimesSucceded);
+	crc(TimesExecuted);
 }
 
 /// Spring?
@@ -273,12 +268,12 @@ bool AITriggerTypeClass::Process(HouseClass *house, HouseClass *enemy, bool skip
 		}
 	}
 
-	if (MultiSide == 1) {
-		if (house->ActLike != HOUSE_GOOD) {
-			return(false);
+	if (MultiSide > 0) {
+		SideType acted = SIDE_NONE;
+		if (house->ActLike >= HOUSE_FIRST && house->ActLike < HouseTypes.Count()) {
+			acted = HouseTypes[house->ActLike]->Side;
 		}
-	} else if (MultiSide == 2) {
-		if (house->ActLike != HOUSE_BAD) {
+		if (acted == SIDE_NONE || acted != (SideType)(MultiSide - 1)) {
 			return(false);
 		}
 	}
@@ -666,11 +661,11 @@ bool AITriggerTypeClass::Read_INI(CCINIClass const & ini)
 	char *tok;
 	char objname[24];
 	char teamname[24];
-	char buf[INIClass::MAX_LINE_LENGTH];
 
-	if (ini.Get_String(INI_NAME, (const char *)IniName, "", buf, sizeof(buf))) {
+	std::string line = ini.Get_String(INI_NAME, (const char *)IniName);
+	if (!line.empty()) {
 
-		tok = strtok(buf, ",");
+		tok = strtok(line.data(), ",");
 		if (tok == NULL) {
 			return(false);
 		}
@@ -774,7 +769,7 @@ bool AITriggerTypeClass::Read_INI(CCINIClass const & ini)
 			endptr = 0;
 			i = 0;
 			while (*paramstr != '\0') {
-				while (isspace(*paramstr)) {
+				while (isspace((unsigned char)*paramstr)) {
 					paramstr++;
 				}
 				nptr[0] = *paramstr;

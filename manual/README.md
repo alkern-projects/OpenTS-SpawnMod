@@ -1,14 +1,14 @@
 # OpenTS manual source
 
 `manual/` contains the public OpenTS manual for players, modders, and engine
-contributors. It is built with Astro and Starlight, but its source is a
-separate documentation product from the repository policy and build guidance
-in [CONTRIBUTING.md](../CONTRIBUTING.md), [BUILDING.md](../docs/BUILDING.md),
-and [STYLE.md](../docs/STYLE.md).
+contributors. Astro and Starlight build the site. Repository policy, build
+instructions, and source conventions remain in
+[CONTRIBUTING.md](../CONTRIBUTING.md), [BUILDING.md](../docs/BUILDING.md), and
+[STYLE.md](../docs/STYLE.md).
 
-The manual combines catalogs derived from the current engine with authored
-explanations. Generated records establish what the source reads or registers;
-authored pages explain behavior, structure, compatibility, and use.
+The manual combines catalogs from the current engine with written guides.
+Catalogs record what the source reads or registers; pages explain behavior,
+structure, compatibility, and use.
 
 ## Governance
 
@@ -27,23 +27,20 @@ authored pages explain behavior, structure, compatibility, and use.
 | `changes/` | Authored engine lifecycle records |
 | `data/` | Generated catalogs and maintained registries or adapters |
 | `schema/` | JSON Schemas for generated data and authored frontmatter |
-| `tools/` | Extraction, validation, scaffolding, and the contributor launcher |
+| `tools/` | Extraction, validation, scaffolding, the contributor launcher, and the opt-in pre-push hook |
 | `site/` | The Astro/Starlight application, tests, and rendered-artifact checks |
-
-Do not commit game assets, original executables, extracted media, credentials,
-or build output anywhere in the manual tree.
 
 ## Setup
 
-The Python version is pinned in `tools/.python-version`. The Node and npm
-versions are pinned in `site/.nvmrc` and `site/package.json`. From the repository
-root, inspect the local toolchain first:
+Python is pinned in `tools/.python-version`; Node and npm are pinned in
+`site/.nvmrc` and `site/package.json`. Check the local toolchain from the
+repository root:
 
 ```powershell
 python manual/tools/manage.py doctor
 ```
 
-Install the pinned dependencies when required:
+Install missing pinned dependencies:
 
 ```powershell
 python -m pip install -r manual/tools/requirements.txt
@@ -53,8 +50,7 @@ Set-Location ../..
 python manual/tools/manage.py doctor
 ```
 
-`doctor --verbose` also prints the resolved executable and version-authority
-paths.
+`doctor --verbose` prints the resolved executables and version files.
 
 ## Contributor commands
 
@@ -67,31 +63,42 @@ python manual/tools/manage.py check
 python manual/tools/manage.py scaffold --help
 ```
 
-The launcher has these exact roles:
+The launcher commands are:
 
 | Command | Behavior |
 | --- | --- |
 | `doctor` | Checks the pinned Python, Python packages, Node, npm, and installed site dependencies. It does not build the manual. |
 | `update` | Regenerates `data/ini-keys.yaml`, `data/scripting.yaml`, and `data/commands.yaml` as one transaction, reports changes against a Git base, and runs structural and lifecycle validation. It changes tracked generated files when the engine catalog changes. |
 | `serve` | Runs `update` and validation, then starts the Astro development server. |
-| `check` | Regenerates into a temporary directory to detect drift, validates all contracts and lifecycle rules, runs the Python and site tests, and builds the site once with render, search, and link checks. It does not update the tracked catalogs. |
-| `scaffold` | Creates minimal authored content for a supported page or change type and refuses to overwrite an existing file. Scaffolds remain invalid until every `TODO:` is replaced. |
-| `release-notes` | Renders the change records assigned to one release as Markdown on standard output, for the release workflow and release authors. It changes nothing. |
+| `check` | Regenerates into a temporary directory to detect drift, validates all contracts and lifecycle rules, runs the Python and site tests, and builds the site once with render, search, and link checks. `--skip-build` leaves out the build and its checks. It does not update the tracked catalogs. |
+| `scaffold` | Creates minimal authored content for a supported page or change type, or an RC note with `scaffold change --rc`, and refuses to overwrite an existing file. Scaffolds remain invalid until every `TODO:` is replaced. |
+| `release-notes` | Renders the change records assigned to one release as Markdown on standard output, for the release workflow and release authors. With `--tag`, it reads the records at that tag and adds what changed since the previous release candidate. It changes nothing. |
 
-`update`, `serve`, and `check` accept `--base-ref <revision>`. Without it, the
-launcher compares against `HEAD`; continuous integration supplies the relevant
-pull-request or pre-push revision.
+`update`, `serve`, and `check` accept `--base-ref <revision>`. The default is
+`HEAD`; continuous integration supplies the pull-request or pre-push revision.
 
-`check` builds with the removed-entity fixtures, so its `dist` carries three
-pages that no published build has and is not a publish artifact; run `npm run
-build` in `site` for one. The GitHub workflow additionally installs
-production-only site dependencies, builds the publish artifact from that clean
-dependency set, and verifies that the artifact leaves the fixture pages out.
-Therefore `check` is the complete local manual gate, but it is not a
-byte-for-byte replay of every CI setup step.
+`check` includes removed-entity fixtures, so its `dist` contains three pages
+that a published build does not. Run `npm run build` in `site` for a publishable
+artifact. CI also installs production-only site dependencies and verifies that
+the clean build excludes the fixtures. `check` is the complete local gate, but
+it does not reproduce every CI setup step.
 
-Each step of `check` prints its own wall clock, so a slow gate can be attributed
-rather than guessed at.
+`check --skip-build` runs the drift check, validation, tests, type check, and
+repository Markdown link check without building the site. It misses prose
+links to site pages that do not exist, pages that fail to render, and the
+render, search, and link checks of the built pages. CI still runs those.
+
+The opt-in pre-push hook runs `check --skip-build` when the pushed commits
+change a path that starts the Manual workflow on a push. It checks the working
+tree, including uncommitted changes. It compares against the commit the remote
+branch had. For a new branch, it compares against the commit where the branch
+left the remote's default branch, or against `HEAD` when Git does not know
+that branch. `git push --no-verify` skips the hook.
+
+To enable the hook, run `git config core.hooksPath manual/tools/hooks` from
+the repository root. That setting stops Git from running hooks in
+`.git/hooks`; if you keep hooks there, copy `manual/tools/hooks/pre-push` into
+that directory instead.
 
 Use `update` while changing engine-facing documentation, `serve` when visual
 review is useful, and `check` before handoff. Continue with

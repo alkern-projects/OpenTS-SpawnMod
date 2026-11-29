@@ -1,43 +1,41 @@
 # Style
 
-OpenTS keeps inherited source recognizable while using C++20 for new and
-substantially rewritten C++ code. Follow the surrounding file unless this guide
-or an explicit compatibility requirement says otherwise.
+OpenTS follows the Westwood conventions found in Electronic Arts' source
+releases and the inherited tree. This keeps old and new code consistent and
+makes historical comparisons easier. Follow the surrounding file unless this
+guide or a compatibility requirement says otherwise.
 
-The conventions here are Westwood's own, documented in Electronic Arts' source
-releases and surviving in the inherited tree. Keeping them means
-reconstructed, inherited, and new code read as one codebase, and a change
-stays reviewable against the historical evidence instead of fighting it.
-Modernization happens incrementally in substance — language level, ownership,
-subsystem structure — rather than in surface formatting sweeps.
+Use C++20 for new and substantially rewritten code. Modernize language,
+ownership, and structure incrementally, without broad formatting passes.
 
-Contribution structure, documentation obligations, and validation belong in
-[CONTRIBUTING.md](../CONTRIBUTING.md).
+See [CONTRIBUTING.md](../CONTRIBUTING.md) for contribution structure,
+documentation, and validation.
 
 ## Editing discipline
 
-- Format only code touched by the change.
-- Do not mix repository-wide formatting or renaming with behavior changes.
-- Preserve local vertical layout and naming when editing inherited code.
+- Format only touched code. Keep broad formatting and renaming separate from
+  behavior changes.
+- Preserve local layout and naming in inherited code.
 - Keep reconstruction placeholders such as `func_XXXXXX`, `field_XXX`, and
   `entry_XX` until evidence supports a precise name.
 
-The repository `.clang-format` file is the mechanical reference. Automatic
-comment reflow is disabled. Do not run the formatter across unrelated source.
+Use the repository `.clang-format` file for mechanical formatting; it does not
+reflow comments. Do not run it across unrelated source.
 
 ## Language and ownership
 
-New and substantially rewritten C++ targets C++20. Prefer RAII,
-standard-library ownership types, explicit initialization, `nullptr`,
-`override`, scoped enumerations, and compiler-checked interfaces.
+Prefer RAII, standard-library ownership types, explicit initialization,
+`nullptr`, `override`, scoped enumerations, and compiler-checked interfaces.
 
-Modernize inherited code incrementally. Before changing types or ownership at
-a serialized, network, COM, ABI, deterministic, or hardware-facing boundary,
-establish the representation and consumer requirements. Use fixed-width types
-where the representation requires them.
+Before changing types or ownership at a serialized, network, COM, ABI,
+deterministic, or hardware-facing boundary, establish its representation and
+consumer requirements. Use fixed-width types when the representation requires
+them.
 
 ## Formatting
 
+- Keep source files UTF-8 with no byte order mark. Escape a non-ASCII byte in
+  a C++ string or character literal; a resource script holds its text directly.
 - Use tabs for indentation, displayed at four columns, and spaces for
   alignment.
 - Keep established brace placement and local spacing.
@@ -57,32 +55,35 @@ where the representation requires them.
 - Constants and enumerators use uppercase names with appropriate subsystem
   prefixes.
 - Do not introduce `m_` prefixes into inherited classes.
-- Definitions and enumerations live in their own `.hh` headers, which carry
-  no static initializations and no nontrivial inline functions.
+- Definitions and enumerations normally live in their own `.hh` headers. Keep
+  new `.hh` files free of static initialization and avoid nontrivial inline code.
 - Globals and static initializations live in the underscore-prefixed init
   files. [Rationale](RATIONALE.md) records why both conventions exist.
-- Preserve external names unless a change deliberately versions or migrates
-  the interface.
+- Preserve external names unless the change versions or migrates the
+  interface.
 
 ## Comments and notices
 
-Historical file headers and legal notices remain verbatim, including a
-header's `Functions:` table, which is not maintained as the functions it
-lists change. Preserve accurate ordinary historical comments; correct one
-narrowly when current code or stronger evidence proves it inaccurate. A
-historical function banner that needs substantial rewriting is replaced with
-`///` XML documentation, not re-authored in the historical form; an ordinary
-Westwood comment that needs one is restated as `//` prose rather than
-extended in its original block form.
+Comment only what the code does not make clear, such as unexpected behavior,
+an invariant, or a compatibility constraint. A function comment describes its
+effect for the caller, not its implementation. A clearly named private helper
+needs no comment. Do not restate the code or narrate the edit that produced it.
 
-Keep comments sparse and concise. Comment the invariants, compatibility
-constraints, and surprising behavior the code cannot show; never narrate the
-edit itself or restate what the code already says. Use `//` or a plain
-`/* */` block for ordinary prose; new code does not reproduce the Westwood
-`**` continuation prefix. Reserve `///` for genuine XML documentation
-consumed as such, not for the trailing prose much of the inherited tree puts
-there. Comment syntax does not establish authorship.
+Comment prose follows the repository
+[writing rules](../AGENTS.md#writing-prose). State the effect or constraint
+first, with its condition in the same sentence. Use plain terms rather than
+personifying the code. The claim must hold on every path it covers, including
+failure and cleanup.
 
-Preserve SPDX identifiers, copyright and modification notices, Westwood source
-headers, and GPL Section 7 notices. If a notice's history is uncertain, retain
-it and investigate before making a legal or attribution change.
+Use `//` or a plain `/* */` block for new prose. Reserve `///` for genuine XML
+documentation; inherited trailing `///` prose is not a convention to follow.
+XML documentation sits above the definition rather than the declaration, so it
+goes in the `.cpp` unless the header defines the thing itself. Do not add
+Westwood-style `**` decoration.
+
+Keep accurate historical comments and correct inaccurate ones narrowly. A
+function banner that needs substantial rewriting becomes `///` XML
+documentation. An ordinary Westwood comment that needs substantial rewriting
+becomes `//` prose. Comment syntax does not establish authorship. Keep
+historical file headers and legal notices unchanged, including an unmaintained
+`Functions:` table.

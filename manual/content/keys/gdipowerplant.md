@@ -1,10 +1,15 @@
 ---
 key: GDIPowerPlant
-summary: The BuildingType a computer house named "GDI" inserts to cover a power shortfall.
-see_also: ["system:ai-base-building"]
+summary: Seeds the first side's RegularPowerPlant.
+see_also: [RegularPowerPlant, "system:ai-base-building"]
 when_omitted:
   kind: value
   value: none
 ---
 
-The same type is the one whose free upgrade slot qualifies the house for a [`GDIPowerTurbine`](/keys/gdipowerturbine/) instead; with no such building owned, or with the turbine draw lost, the plant itself is inserted. [Power and money interventions](/systems/ai-base-building/#power-and-money-interventions) covers when that happens. Reaching the insertion with no type named here crashes the game.
+```ini title="rules.ini"
+[General]
+GDIPowerPlant=GAPOWR
+```
+
+The value becomes the [`RegularPowerPlant`](/keys/regularpowerplant/) of the first side in the rules' [`[Sides]`](/formats/rules-registries/) list, in each rules file that sets this key. A `RegularPowerPlant=` in that side's own section of the same file overrides it. A file that omits this key leaves the side's value alone. [`NodRegularPower`](/keys/nodregularpower/) does the same for the second side, and nothing else reads this key.

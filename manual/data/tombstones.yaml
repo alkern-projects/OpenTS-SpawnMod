@@ -1,11 +1,58 @@
 # Removed settings live here only after source history establishes their removal.
 # They remain searchable and directly addressable, but active indexes omit them.
 - type: command
+  id: ToggleRadar
+  route: /commands/toggleradar/
+  search_aliases:
+    - Radar Toggle
+  summary: Switched the radar pane between the radar map and a list of player names and kills. The list moved to the diplomacy panel, and a ToggleRadar binding in KEYBOARD.INI now binds Diplomacy.
+  replacement:
+    type: command
+    id: Diplomacy
+- type: command
+  id: fixed:map-zoom
+  route: /commands/fixed-map-zoom/
+  search_aliases:
+    - Map zoom
+  summary: Tab switched the radar pane between the radar map and a list of player names and kills when no command was bound to it. The list moved to the diplomacy panel.
+  replacement:
+    type: command
+    id: Diplomacy
+- type: command
   id: fixed:cancel-modem-operation
   route: /commands/fixed-cancel-modem-operation/
   search_aliases:
     - Cancel modem operation
   summary: Cancelled a dial, answer, or modem-command wait. Removed with modem and null-modem play.
+- type: command
+  id: launch:cd-path
+  route: /using/command-line/cd-path/
+  search_aliases:
+    - Local data path
+    - -CD
+  summary: Added the path following -CD to the local file-search list. The directories the game searches are now named by the data and user directory options and by the deployment's own search folders.
+  replacement:
+    type: format
+    id: opents-ini
+- type: command
+  id: launch:height-480
+  route: /using/command-line/height-480/
+  search_aliases:
+    - 480-pixel width
+    - "-480"
+  summary: Set the initial screen width to 480 pixels. The resolution option reads -480 the same way.
+  replacement:
+    type: command
+    id: launch:resolution
+- type: command
+  id: fixed:dismiss-mission-restatement
+  route: /commands/fixed-dismiss-mission-restatement/
+  search_aliases:
+    - Dismiss mission restatement
+  summary: Space or Escape showed the objectives screen's next page or closed it. The screen's keys are now described with the briefing movie.
+  replacement:
+    type: key
+    id: Brief
 - type: key
   id: ModemName
   route: /keys/modemname/
@@ -136,3 +183,140 @@
     - "-XE"
     - Disable exception trap
   summary: Left a crash to the debugger instead of the engine's own handler. Removed because a debugger now takes a crash first without being asked.
+- type: command
+  id: PageUser
+  route: /commands/pageuser/
+  search_aliases:
+    - Page User
+    - PageUser
+  summary: Paged another player through the Westwood Online chat service while a match was running. Removed with the online client.
+- type: key
+  id: AllowFind
+  route: /keys/allowfind/
+  search_aliases:
+    - AllowFind
+  summary: Let other Westwood Online players locate the account. Removed with the online client.
+- type: key
+  id: AllowPage
+  route: /keys/allowpage/
+  search_aliases:
+    - AllowPage
+  summary: Let other Westwood Online players page the account. Removed with the online client.
+- type: key
+  id: LangFilter
+  route: /keys/langfilter/
+  search_aliases:
+    - LangFilter
+  summary: Asked the Westwood Online chat service to filter offensive words out of the messages it delivered. Removed with the online client.
+- type: key
+  id: LobMusic
+  route: /keys/lobmusic/
+  search_aliases:
+    - LobMusic
+  summary: Played music while the player waited in the Westwood Online lobby. Removed with the online client.
+- type: key
+  id: ShowAll
+  route: /keys/showall/
+  search_aliases:
+    - ShowAll
+  summary: Listed games from every Westwood Online lobby rather than the player's own. Removed with the online client.
+- type: key
+  id: LastNickSlot
+  route: /keys/lastnickslot/
+  search_aliases:
+    - LastNickSlot
+  summary: Recorded which stored Westwood Online login slot a new login would overwrite. Removed with the online client.
+- type: key
+  id: Locale
+  route: /keys/locale/
+  search_aliases:
+    - Locale
+  summary: Named the Westwood Online location the player chatted from. Removed with the online client.
+- type: key
+  id: PreferredServer
+  route: /keys/preferredserver/
+  search_aliases:
+    - PreferredServer
+  summary: Named the Westwood Online server the login dialog opened on. Removed with the online client.
+- type: key
+  id: StoreNick
+  route: /keys/storenick/
+  search_aliases:
+    - StoreNick
+  summary: Kept the Westwood Online nickname and password between runs. Removed with the online client.
+- type: command
+  id: launch:messages
+  route: /using/command-line/messages/
+  search_aliases:
+    - "-MESSAGES"
+    - Disable network protection
+  summary: Let in-game chat from outside the match through. Removed when a line began to be accepted only from a seat of the match.
+- type: command
+  id: launch:record
+  route: /using/command-line/record/
+  search_aliases:
+    - "-XX"
+    - Game recording
+  summary: Recorded each game to RECORD.BIN in a Debug build. Removed with the recording playback, which never played a recording past its first frame.
+- type: command
+  id: launch:playback
+  route: /using/command-line/playback/
+  search_aliases:
+    - "-XY"
+    - Recording playback
+  summary: Played RECORD.BIN back in place of the main menu of a Debug build, but wrote an out-of-sync report and exited on the first frame. Removed.
+- type: command
+  id: launch:attract
+  route: /using/command-line/attract/
+  search_aliases:
+    - "-ATTRACT"
+    - Attract mode
+  summary: Let any key press end a -XY playback. Removed with the playback; the game now ignores the option.
+- type: key
+  id: Frame
+  route: /keys/frame/
+  search_aliases:
+    - Frame
+  summary: Named the frame from which a [SyncBug] trap would watch an object during recording playback. It had no effect. Removed with the playback.
+- type: key
+  id: Coord
+  route: /keys/coord/
+  search_aliases:
+    - Coord
+  summary: Named the coordinate of an object for a [SyncBug] trap to watch during recording playback. It had no effect. Removed with the playback.
+- type: key
+  id: Target
+  route: /keys/target/
+  search_aliases:
+    - Target
+  summary: Named an object for a [SyncBug] trap to watch during recording playback. It had no effect. Removed with the playback.
+- type: key
+  id: Cell
+  route: /keys/cell/
+  search_aliases:
+    - Cell
+  summary: Named a cell for a [SyncBug] trap to watch during recording playback. It had no effect. Removed with the playback.
+- type: key
+  id: PrintCRC
+  route: /keys/printcrc/
+  search_aliases:
+    - PrintCRC
+  summary: Named the frame at which a recording playback wrote an out-of-sync report and quit. Removed with the playback.
+- type: key
+  id: FreeAfterPlaying
+  route: /keys/freeafterplaying/
+  search_aliases:
+    - FreeAfterPlaying
+  summary: Released a demand-loaded animation's artwork each time an animation of the type was removed. Removed when demand-loaded art began to load when each scenario starts and to stay loaded until the next one.
+- type: key
+  id: FreeBuildup
+  route: /keys/freebuildup/
+  search_aliases:
+    - FreeBuildup
+  summary: Released a structure's demand-loaded construction artwork after each use. Removed when demand-loaded art began to load when each scenario starts and to stay loaded until the next one.
+- type: key
+  id: TiberiumTransmogrify
+  route: /keys/tiberiumtransmogrify/
+  search_aliases:
+    - TiberiumTransmogrify
+  summary: Stored a number from the General section of rules.ini that nothing used. Removed.

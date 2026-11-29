@@ -14,8 +14,11 @@
 #pragma once
 
 #include "_weapon.h"
+#include "classids.h"
 #include "objtype.h"
 #include "typelist.h"
+
+#include <optional>
 
 #include "category.hh"
 #include "mission.hh"
@@ -50,9 +53,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		 * to its surroundings when destroyed, so a heavier object makes a bigger mess.
 		 */
 		float CollateralDamageCoefficient;
-
-		/// Unused
-		float Unused1;
 
 		/*
 		 * This is the number of game frames that each step of this object's walk cycle holds
@@ -122,7 +122,7 @@ class TechnoTypeClass : public ObjectTypeClass
 		 * about. It is what decides whether the object drives, walks, hovers, flies or
 		 * tunnels, and an instance of it is created for every object as it is unlimboed.
 		 */
-		CLSID Locomotor;
+		ClassID Locomotor;
 
 		/*
 		 * These are the half extents of this object's voxel model, measured off the artwork
@@ -170,9 +170,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		 */
 		CategoryType Category;
 
-		/// Unused
-		int Unused2;
-
 		/*
 		 * This is how long this object's door takes to swing fully open or shut, expressed in
 		 * game minutes. It paces a factory door as a newly built unit files out, a gate as it
@@ -194,6 +191,11 @@ class TechnoTypeClass : public ObjectTypeClass
 		PipScaleType PipScale;
 
 		/*
+		 * The number of pips in this type's row, if set. Unset, each pip scale has its own length.
+		 */
+		std::optional<int> MaxPips;
+
+		/*
 		 * These are the building types this object docks with for service, listed in order of
 		 * preference. An aircraft rearms at one, and a harvester unloads its tiberium at one.
 		 */
@@ -206,6 +208,12 @@ class TechnoTypeClass : public ObjectTypeClass
 		 */
 		BuildingTypeClass *DeploysInto;
 		UnitTypeClass *UndeploysInto;
+
+		/*
+		 * The vehicle type this one is drawn as while it stands at a dock handing its load
+		 * over. It overrides the single UnloadingHarvester the rules name for every harvester.
+		 */
+		UnitTypeClass const * UnloadingClass;
 
 		/*
 		 * These are the voice responses this object gives, one list per occasion. The
@@ -248,9 +256,26 @@ class TechnoTypeClass : public ObjectTypeClass
 
 		/*
 		**	If this is a transporter object (e.g., hovercraft, chinook, APC), then this
-		**	value specifies the maximum number of passengers it may carry.
+		**	value specifies the total passenger size it may carry at once.
 		*/
 		int MaxPassengers;
+
+		/*
+		 * This is how much room an object of this type takes up as a passenger. The default
+		 * of one spends a transport's capacity as a plain head count.
+		 */
+		int Size;
+
+		/*
+		 * This is the largest single passenger this object will carry, whatever room is
+		 * left in its hold.
+		 */
+		int SizeLimit;
+
+		/*
+		 * Whether this object carries units as well as infantry.
+		 */
+		bool IsVehicleTransport;
 
 		/*
 		**	Most objects have the ability to reveal the terrain around themselves.
@@ -265,6 +290,9 @@ class TechnoTypeClass : public ObjectTypeClass
 		**	allowed).
 		*/
 		int Cost;
+
+		// Credits a sale refunds in place of the usual share of the price; a negative value keeps the usual refund.
+		int Soylent;
 
 		/*
 		 * This is the height above ground that an object of this type cruises at, expressed
@@ -333,6 +361,12 @@ class TechnoTypeClass : public ObjectTypeClass
 		const void * CameoData;
 
 		/*
+		 * Where this type's cameo sorts among the others of its kind on the sidebar, lowest
+		 * first.
+		 */
+		int CameoSortOrder;
+
+		/*
 		**	The number of animation frames allotted to rotation is specified here.
 		**	For an object that has no rotation, this value will be 1. For normal
 		**	vehicles this value will be 32. There are some special case units that
@@ -364,6 +398,12 @@ class TechnoTypeClass : public ObjectTypeClass
 		**	This is the default explosion to use when this vehicle is destroyed.
 		*/
 		TypeList<AnimTypeClass const *> Explosion;
+
+		/*
+		 * These are the animations spent in place of Explosion while scrap wreckage is
+		 * switched on. An empty list leaves Explosion in use.
+		 */
+		TypeList<AnimTypeClass const *> ScrapExplosion;
 
 		/*
 		 * This is the particle system that a building of this type runs continuously --
@@ -455,6 +495,12 @@ class TechnoTypeClass : public ObjectTypeClass
 		 * type lacks the flag.
 		 */
 		bool IsImmuneToVeins;
+
+		/*
+		 * Whether an EM pulse leaves this type alone, if set. Unset, a structure or vehicle
+		 * follows IsCoreDefender and anything else is not immune.
+		 */
+		std::optional<bool> IsImmuneToEMP;
 
 		/*
 		 * If this object mends itself while it stands on tiberium, then this flag will be
@@ -575,10 +621,24 @@ class TechnoTypeClass : public ObjectTypeClass
 		bool IsCloakable;
 
 		/*
-		**	Can this object self heal up to half strength? Mammoth tanks from C&C had this
-		**	feature.
+		**	Can this object self heal? Mammoth tanks from C&C had this feature.
 		*/
 		bool IsSelfHealing;
+
+		/*
+		 * A value below zero takes the game-wide self healing setting instead.
+		 */
+		int SelfHealingStep;
+		double SelfHealingRate;
+		double SelfHealingCap;
+
+		/*
+		 * These redirect a healing weapon away from the kind of object its owner would
+		 * otherwise mend. OmniHealer overrides Mechanic where both are set, and neither
+		 * means anything without a weapon that deals negative damage.
+		 */
+		bool IsMechanic;
+		bool IsOmniHealer;
 
 		/*
 		**	If this object explodes violently when destroyed, then this flag will be true.
@@ -679,6 +739,18 @@ class TechnoTypeClass : public ObjectTypeClass
 		int ZFudgeTunnel;
 		int ZFudgeBridge;
 
+		/*
+		 * Optional description for the sidebar tooltip.
+		 */
+		std::string Description;
+
+		/*
+		 * These are the sounds this type plays as it starts to cloak and to uncloak.
+		 * VOC_NONE plays the rules-wide CloakSound in either case.
+		 */
+		VocType CloakSound;
+		VocType UncloakSound;
+
 		//--------------------------------------------------------------------
 		TechnoTypeClass(char const * ininame, SpeedType speed);
 		virtual ~TechnoTypeClass() override;
@@ -688,11 +760,16 @@ class TechnoTypeClass : public ObjectTypeClass
 
 		virtual void Compute_CRC(CRCEngine & crc) const override;
 		bool Is_Two_Shooter(void) const;
+		virtual bool Is_Immune_To_EMP(void) const;
 		virtual bool Legal_Placement(Cell const & pos, HouseClass * house) const;
 		virtual int Raw_Cost(void) const;
 		int Max_Passengers(void) const {return(MaxPassengers);}
+		TypeList<AnimTypeClass const *> const & Explosion_Set(void) const;
 		virtual int Repair_Cost(void) const;
 		virtual int Repair_Step(void) const;
+		int Self_Heal_Step(void) const;
+		double Self_Heal_Rate(void) const;
+		double Self_Heal_Cap(void) const;
 		virtual int Flight_Level(void) const;
 		virtual void const * Get_Cameo_Data(void) const override;
 		virtual int Cost_Of(HouseClass * house = NULL) const override;

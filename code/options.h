@@ -59,7 +59,7 @@ class OptionsClass {
 		int Normalize_Volume(int volume) const;
 		int Get_Scroll_Method(void) const;
 
-		bool Hotkey_Dialog(void);
+		void Hotkey_Dialog(void);
 
 		/*
 		**	File I/O routines
@@ -69,10 +69,8 @@ class OptionsClass {
 
 		void Set(void);
 
-		/*
-		**	This is actually the delay between game frames expressed as 1/60 of
-		**	a second. The default value is 4 (1/15 second).
-		*/
+		// The player's speed setting from the settings file; the running game plays at
+		// Session.Options.GameSpeed instead.
 		int GameSpeed;
 
 		/*
@@ -111,6 +109,13 @@ class OptionsClass {
 		bool SidebarCameoText;
 
 		/*
+		 * If the sidebar cameos are to be sorted rather than left in the order they were
+		 * offered, then this flag will be true. Clearing it stops further sorting without
+		 * undoing any already done.
+		 */
+		bool SidebarSorting;
+
+		/*
 		 * If selected objects are to draw a line to their target, then this flag will be true.
 		 */
 		bool ActionLines;
@@ -125,6 +130,29 @@ class OptionsClass {
 		 * gives the order. Otherwise the classic Tiberian Sun scheme is used.
 		 */
 		bool IsModernMouse;
+
+		/*
+		 * If true, the force-move key sets a rally point and the plain click moves the structure.
+		 */
+		bool AltToRally;
+
+		/*
+		 * If true, a solo or skirmish game keeps running, silent and without input, while
+		 * another program has the focus.
+		 */
+		bool SimulateWhileUnfocused;
+
+		/*
+		 * The palette index drawn behind each glyph of the in-game message list, or zero for
+		 * none. Twelve, black, is the value the CnCNet client's chat background option writes.
+		 */
+		int TextBackgroundColor;
+
+		/*
+		 * Frames between automatic saves of a game started from the menu, or zero for none.
+		 * A launch file's own interval takes its place.
+		 */
+		int AutoSaveInterval;
 
 		/*
 		 * These are the dimensions of the game screen, expressed in pixels. The tactical
@@ -185,6 +213,11 @@ class OptionsClass {
 		 */
 		int CursorScale;
 
+		/*
+		 * Shows the system's arrow in place of cursor.png.
+		 */
+		bool SystemCursor;
+
 		float SoundVolume;				// Volume for sound effects.
 		float VoiceVolume;				/// Volume for voices.
 		float ScoreVolume;				// Volume for scores.
@@ -209,6 +242,8 @@ class OptionsClass {
 		KeyNumType KeySelect2;
 		KeyNumType KeyQueueMove1;
 		KeyNumType KeyQueueMove2;
+
+		bool BitmapSystemFont;
 
 	private:
 

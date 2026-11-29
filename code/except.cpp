@@ -46,15 +46,22 @@
 
 #include "except.h"
 
+// The subsystem is Windows only; other platforms get the inert stubs at the end of the file.
+#if defined(_WIN32)
+
 #include "misc.h"
+#include "proto/wire.h"
 #include "resource.h"
 #include "version.h"
 #include "win.h"
 
+#include <commctrl.h>
+#include <crtdbg.h>
 #include <dbghelp.h>
 #include <tlhelp32.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdarg>
@@ -63,6 +70,7 @@
 #include <cstring>
 #include <eh.h>
 #include <exception>
+#include <thread>
 
 #define MS_VC_THREAD_NAME_EXCEPTION			0x406D1388
 #define MS_CPP_EXCEPTION					0xE06D7363
@@ -77,6 +85,53 @@
 #define DUMPER_TIMEOUT_MS					60000
 #define LOG_TAIL_BYTES						(256 * 1024)
 #define EXCEPTION_FOLDER_DAYS				30
+#define RESULT_PREFIX_SIZE					(64 * 1024)
+
+#if defined(_M_X64)
+
+#define MACHINE_TYPE						IMAGE_FILE_MACHINE_AMD64
+#define ADDRESS_FORMAT						"%016IX"
+#define ADDRESS_UNREADABLE					"????????????????"
+
+static DWORD_PTR Instruction_Pointer(CONTEXT const * context)
+{
+	return((DWORD_PTR)context->Rip);
+}
+
+static DWORD_PTR Stack_Pointer(CONTEXT const * context)
+{
+	return((DWORD_PTR)context->Rsp);
+}
+
+static DWORD_PTR Frame_Pointer(CONTEXT const * context)
+{
+	return((DWORD_PTR)context->Rbp);
+}
+
+#elif defined(_M_IX86)
+
+#define MACHINE_TYPE						IMAGE_FILE_MACHINE_I386
+#define ADDRESS_FORMAT						"%08IX"
+#define ADDRESS_UNREADABLE					"????????"
+
+static DWORD_PTR Instruction_Pointer(CONTEXT const * context)
+{
+	return(context->Eip);
+}
+
+static DWORD_PTR Stack_Pointer(CONTEXT const * context)
+{
+	return(context->Esp);
+}
+
+static DWORD_PTR Frame_Pointer(CONTEXT const * context)
+{
+	return(context->Ebp);
+}
+
+#else
+#error "The crash handler supports x86 and x64 only."
+#endif
 
 // DbgHelp is not reentrant, and it is also the part of the report most likely to fault on a
 // corrupt stack. Everything that enters it, MiniDumpWriteDump included, holds this.
@@ -221,6 +276,19 @@ static ExceptionCodeType const ExceptionCodes[] = {
 static char TestMode[32];
 static bool TestSectionFault = false;
 static bool TestDumperFault = false;
+
+static bool Unattended = false;
+
+// The launch result a crash writes, stored before the crash because the handler cannot
+// allocate. ResultBuffer has room for the registered prefix and the folder field.
+static std::atomic<bool> ResultRegistered { false };
+static char ResultPath[MAX_PATH];
+static char ResultTemporaryPath[MAX_PATH];
+static unsigned ResultPrefixLength = 0;
+static unsigned ResultFolderField = 0;
+static std::uint8_t ResultBuffer[RESULT_PREFIX_SIZE + 3 * MAX_PATH + 16];
+static wchar_t ResultWideFolder[MAX_PATH];
+static char ResultFolderText[3 * MAX_PATH];
 
 static bool Resolve_Symbol(DWORD_PTR address, char * name, unsigned name_size, DWORD_PTR * displacement);
 static bool Resolve_Line(DWORD_PTR address, char * file, unsigned file_size, unsigned * line);
@@ -389,7 +457,7 @@ static void Append_Address_Details(DWORD_PTR address)
 /// <param name="prefix">Text placed before the address, normally indentation.</param>
 static void Append_Address(DWORD_PTR address, char const * prefix)
 {
-	Exception_Printf("%s0x%08IX", prefix, address);
+	Exception_Printf("%s0x" ADDRESS_FORMAT, prefix, address);
 	Append_Address_Details(address);
 	Exception_Printf("\r\n");
 }
@@ -422,7 +490,7 @@ static BOOL Guarded_Sym_Get_Line(DWORD_PTR address, DWORD * displacement, IMAGEH
 static BOOL Guarded_Stack_Walk(STACKFRAME64 * frame, CONTEXT * context)
 {
 	__try {
-		return(StackWalk64(IMAGE_FILE_MACHINE_I386, GetCurrentProcess(), GetCurrentThread(),
+		return(StackWalk64(MACHINE_TYPE, GetCurrentProcess(), GetCurrentThread(),
 					frame, context, NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL));
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		return(FALSE);
@@ -508,6 +576,50 @@ static bool Resolve_Line(DWORD_PTR address, char * file, unsigned file_size, uns
 
 
 /// <summary>
+/// Describes a code address as "Name()+0x1a [file.cpp:34]", or as the name alone when the build
+/// carries no line information. The file is named without its directory, so that the result fits
+/// a report carrying one line per entry rather than a stack trace.
+/// </summary>
+/// <param name="address">The address to describe. For a return address, pass the byte before it,
+/// or the description names the line after the call.</param>
+/// <returns>True when the address was named; false empties the buffer.</returns>
+bool Describe_Code_Address(void const * address, char * buffer, unsigned size)
+{
+	if (buffer == NULL || size == 0) {
+		return(false);
+	}
+
+	buffer[0] = '\0';
+
+	char symbol[256];
+	DWORD_PTR displacement = 0;
+
+	if (!Resolve_Symbol((DWORD_PTR)address, symbol, sizeof(symbol), &displacement)) {
+		return(false);
+	}
+
+	char file[MAX_PATH];
+	unsigned line = 0;
+
+	if (Resolve_Line((DWORD_PTR)address, file, sizeof(file), &line)) {
+		char const * name = file;
+		for (char const * scan = file; *scan != '\0'; scan++) {
+			if (*scan == '\\' || *scan == '/') {
+				name = scan + 1;
+			}
+		}
+		snprintf(buffer, size, "%s()+0x%IX [%s:%u]", symbol, displacement, name, line);
+	} else {
+		snprintf(buffer, size, "%s()+0x%IX", symbol, displacement);
+	}
+
+	buffer[size - 1] = '\0';
+
+	return(true);
+}
+
+
+/// <summary>
 /// Decodes one of the eight 80 bit x87 registers into an ordinary double.
 /// </summary>
 /// <remarks>
@@ -569,7 +681,7 @@ static void Append_Exception_Description(EXCEPTION_RECORD const * record)
 				break;
 		}
 
-		Exception_Printf("Access      : 0x%08IX was %s.\r\n", (DWORD_PTR)record->ExceptionInformation[1], operation);
+		Exception_Printf("Access      : 0x" ADDRESS_FORMAT " was %s.\r\n", (DWORD_PTR)record->ExceptionInformation[1], operation);
 	}
 
 	// The engine's own codes carry their message as the first parameter, pointing into static
@@ -594,11 +706,38 @@ static void Append_Exception_Description(EXCEPTION_RECORD const * record)
 			break;
 		}
 
-		Exception_Printf("Nested      : 0x%08X at 0x%08IX\r\n", nested->ExceptionCode, (DWORD_PTR)nested->ExceptionAddress);
+		Exception_Printf("Nested      : 0x%08X at 0x" ADDRESS_FORMAT "\r\n", nested->ExceptionCode, (DWORD_PTR)nested->ExceptionAddress);
 		nested = nested->ExceptionRecord;
 	}
 }
 
+
+#if defined(_M_X64)
+
+/// <summary>
+/// Appends the integer, segment and debug registers.
+/// </summary>
+static void Append_Registers(CONTEXT const * context)
+{
+	Exception_Printf("\r\nRegisters\r\n---------\r\n");
+	Exception_Printf("Rip:%016I64X  Rsp:%016I64X  Rbp:%016I64X\r\n", context->Rip, context->Rsp, context->Rbp);
+	Exception_Printf("Rax:%016I64X  Rbx:%016I64X  Rcx:%016I64X\r\n", context->Rax, context->Rbx, context->Rcx);
+	Exception_Printf("Rdx:%016I64X  Rsi:%016I64X  Rdi:%016I64X\r\n", context->Rdx, context->Rsi, context->Rdi);
+	Exception_Printf("R8 :%016I64X  R9 :%016I64X  R10:%016I64X\r\n", context->R8, context->R9, context->R10);
+	Exception_Printf("R11:%016I64X  R12:%016I64X  R13:%016I64X\r\n", context->R11, context->R12, context->R13);
+	Exception_Printf("R14:%016I64X  R15:%016I64X\r\n", context->R14, context->R15);
+	Exception_Printf("EFlags:%08X\r\n", context->EFlags);
+	Exception_Printf("CS:%04X  SS:%04X  DS:%04X  ES:%04X  FS:%04X  GS:%04X\r\n",
+				context->SegCs, context->SegSs, context->SegDs, context->SegEs, context->SegFs, context->SegGs);
+
+	if ((context->ContextFlags & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+		Exception_Printf("Dr0:%016I64X  Dr1:%016I64X  Dr2:%016I64X  Dr3:%016I64X\r\n",
+					context->Dr0, context->Dr1, context->Dr2, context->Dr3);
+		Exception_Printf("Dr6:%016I64X  Dr7:%016I64X\r\n", context->Dr6, context->Dr7);
+	}
+}
+
+#elif defined(_M_IX86)
 
 /// <summary>
 /// Appends the integer, segment and debug registers.
@@ -620,6 +759,58 @@ static void Append_Registers(CONTEXT const * context)
 	}
 }
 
+#endif
+
+
+static void Append_X87_Register(unsigned index, BYTE const * bytes)
+{
+	Exception_Printf("ST%u : ", index);
+	for (int position = 9; position >= 0; position--) {
+		Exception_Printf("%02X", bytes[position]);
+	}
+	Exception_Printf("   %+.17e\r\n", Read_X87_Register(bytes));
+}
+
+
+static void Append_Xmm_Register(unsigned index, BYTE const * bytes)
+{
+	unsigned word[4];
+	memcpy(word, bytes, sizeof(word));
+	Exception_Printf("XMM%u: %08X %08X %08X %08X\r\n", index, word[3], word[2], word[1], word[0]);
+}
+
+
+#if defined(_M_X64)
+
+/// <summary>
+/// Appends the x87 control state, the eight x87 registers, and the SSE state.
+/// </summary>
+static void Append_Floating_Point(CONTEXT const * context)
+{
+	if ((context->ContextFlags & CONTEXT_FLOATING_POINT) != CONTEXT_FLOATING_POINT) {
+		return;
+	}
+
+	XMM_SAVE_AREA32 const & save = context->FltSave;
+
+	Exception_Printf("\r\nFloating point\r\n--------------\r\n");
+	// The tag is the abridged FXSAVE form, one valid bit per register rather than two.
+	Exception_Printf("Control:%04X  Status:%04X  Tag:%02X\r\n", save.ControlWord, save.StatusWord, save.TagWord);
+	Exception_Printf("ErrorOffset:%08X  ErrorSelector:%04X\r\n", save.ErrorOffset, save.ErrorSelector);
+	Exception_Printf("DataOffset:%08X  DataSelector:%04X\r\n", save.DataOffset, save.DataSelector);
+
+	for (unsigned index = 0; index < 8; index++) {
+		Append_X87_Register(index, (BYTE const *)&save.FloatRegisters[index]);
+	}
+
+	Exception_Printf("MXCSR:%08X\r\n", context->MxCsr);
+
+	for (unsigned index = 0; index < 16; index++) {
+		Append_Xmm_Register(index, (BYTE const *)&save.XmmRegisters[index]);
+	}
+}
+
+#elif defined(_M_IX86)
 
 /// <summary>
 /// Appends the x87 control state, the eight x87 registers, and the SSE state.
@@ -638,13 +829,7 @@ static void Append_Floating_Point(CONTEXT const * context)
 	Exception_Printf("DataOffset:%08X  DataSelector:%08X\r\n", save.DataOffset, save.DataSelector);
 
 	for (unsigned index = 0; index < 8; index++) {
-		BYTE const * const bytes = &save.RegisterArea[index * 10];
-
-		Exception_Printf("ST%u : ", index);
-		for (int position = 9; position >= 0; position--) {
-			Exception_Printf("%02X", bytes[position]);
-		}
-		Exception_Printf("   %+.17e\r\n", Read_X87_Register(bytes));
+		Append_X87_Register(index, &save.RegisterArea[index * 10]);
 	}
 
 	// The engine is built for SSE2, so the XMM registers are as much a part of the machine
@@ -658,12 +843,12 @@ static void Append_Floating_Point(CONTEXT const * context)
 		Exception_Printf("MXCSR:%08X\r\n", mxcsr);
 
 		for (unsigned index = 0; index < 8; index++) {
-			unsigned word[4];
-			memcpy(word, fxsave + 160 + (index * 16), sizeof(word));
-			Exception_Printf("XMM%u: %08X %08X %08X %08X\r\n", index, word[3], word[2], word[1], word[0]);
+			Append_Xmm_Register(index, fxsave + 160 + (index * 16));
 		}
 	}
 }
+
+#endif
 
 
 /// <summary>
@@ -671,7 +856,7 @@ static void Append_Floating_Point(CONTEXT const * context)
 /// </summary>
 static void Append_Code_Bytes(CONTEXT const * context)
 {
-	BYTE const * const code = (BYTE const *)context->Eip;
+	BYTE const * const code = (BYTE const *)Instruction_Pointer(context);
 
 	Exception_Printf("Bytes       : ");
 	for (unsigned index = 0; index < NUM_CODE_BYTES; index++) {
@@ -684,6 +869,58 @@ static void Append_Code_Bytes(CONTEXT const * context)
 	Exception_Printf("\r\n");
 }
 
+
+#if defined(_M_X64)
+
+/// <summary>
+/// Appends the return addresses reachable by unwinding through the loaded images' unwind tables.
+/// </summary>
+/// <remarks>
+/// This needs no symbol handler, so it still produces a usable list of return addresses when
+/// the symbol driven walk below fails outright.
+/// </remarks>
+static void Append_Frame_Chain(CONTEXT const * context)
+{
+	Exception_Printf("\r\nCall stack (unwind tables)\r\n--------------------------\r\n");
+
+	// The walk yields return addresses, so the faulting instruction is not in it and is
+	// listed here for the two walks to start from the same place.
+	Append_Address(Instruction_Pointer(context), "  ");
+
+	CONTEXT working = *context;
+	DWORD64 previous = 0;
+
+	for (unsigned depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+		DWORD64 image_base = 0;
+		RUNTIME_FUNCTION * const entry = RtlLookupFunctionEntry(working.Rip, &image_base, NULL);
+
+		if (entry == NULL) {
+			// Only the faulting frame can be a leaf with no table entry; every caller reached
+			// by unwinding contains a call, so a miss there ends the stack.
+			if (depth != 0 || IsBadReadPtr((void const *)working.Rsp, sizeof(DWORD64))) {
+				break;
+			}
+			working.Rip = *(DWORD64 const *)working.Rsp;
+			working.Rsp += sizeof(DWORD64);
+		} else {
+			PVOID handler_data = NULL;
+			DWORD64 establisher = 0;
+			RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, working.Rip, entry, &working,
+						&handler_data, &establisher, NULL);
+		}
+
+		// The stack grows down, so a frame that does not move to a higher address is a
+		// corrupt or looping chain rather than a caller.
+		if (working.Rip == 0 || working.Rsp <= previous) {
+			break;
+		}
+
+		Append_Address((DWORD_PTR)working.Rip, "  ");
+		previous = working.Rsp;
+	}
+}
+
+#elif defined(_M_IX86)
 
 /// <summary>
 /// Appends the return addresses reachable by following the saved frame pointer chain.
@@ -723,6 +960,8 @@ static void Append_Frame_Chain(CONTEXT const * context)
 	}
 }
 
+#endif
+
 
 /// <summary>
 /// Appends the call stack as reconstructed by the symbol handler.
@@ -742,11 +981,11 @@ static void Append_Call_Stack(CONTEXT const * context)
 
 	STACKFRAME64 frame;
 	memset(&frame, 0, sizeof(frame));
-	frame.AddrPC.Offset = working.Eip;
+	frame.AddrPC.Offset = Instruction_Pointer(&working);
 	frame.AddrPC.Mode = AddrModeFlat;
-	frame.AddrFrame.Offset = working.Ebp;
+	frame.AddrFrame.Offset = Frame_Pointer(&working);
 	frame.AddrFrame.Mode = AddrModeFlat;
-	frame.AddrStack.Offset = working.Esp;
+	frame.AddrStack.Offset = Stack_Pointer(&working);
 	frame.AddrStack.Mode = AddrModeFlat;
 
 	for (unsigned depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
@@ -772,7 +1011,7 @@ static void Append_Module_List(void)
 
 	for (unsigned index = 0; index < ModuleCount; index++) {
 		ModuleEntryType const & module = ModuleTable[index];
-		Exception_Printf("0x%08IX - 0x%08IX  %s\r\n", module.Base, module.End, module.Path);
+		Exception_Printf("0x" ADDRESS_FORMAT " - 0x" ADDRESS_FORMAT "  %s\r\n", module.Base, module.End, module.Path);
 	}
 }
 
@@ -809,18 +1048,18 @@ static void Append_Stack_Dump(CONTEXT const * context)
 	Exception_Printf("\r\nStack dump (* marks a possible code address)\r\n");
 	Exception_Printf("-------------------------------------------\r\n");
 
-	DWORD_PTR const * const stack = (DWORD_PTR const *)context->Esp;
+	DWORD_PTR const * const stack = (DWORD_PTR const *)Stack_Pointer(context);
 
 	for (unsigned index = 0; index < MAX_STACK_DUMP; index++) {
 		DWORD_PTR const * const slot = stack + index;
 
 		if (IsBadReadPtr(slot, sizeof(DWORD_PTR))) {
-			Exception_Printf("0x%08IX: ????????\r\n", (DWORD_PTR)slot);
+			Exception_Printf("0x" ADDRESS_FORMAT ": " ADDRESS_UNREADABLE "\r\n", (DWORD_PTR)slot);
 			continue;
 		}
 
 		DWORD_PTR const value = *slot;
-		Exception_Printf("0x%08IX: 0x%08IX", (DWORD_PTR)slot, value);
+		Exception_Printf("0x" ADDRESS_FORMAT ": 0x" ADDRESS_FORMAT, (DWORD_PTR)slot, value);
 
 		if (Module_For_Address(value) != NULL) {
 			Exception_Printf(" *");
@@ -851,7 +1090,7 @@ static void Guarded_Crash_Site(CONTEXT const * context)
 {
 	__try {
 		Exception_Printf("\r\nCrash site\r\n----------\r\n");
-		Append_Address((DWORD_PTR)context->Eip, "Address     : ");
+		Append_Address(Instruction_Pointer(context), "Address     : ");
 		Append_Code_Bytes(context);
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		Exception_Printf("  <crash site faulted>\r\n");
@@ -1049,6 +1288,25 @@ static bool Write_Whole_File(char const * path, void const * data, DWORD length,
 
 
 /// <summary>
+/// Writes data to the file temporary and renames it over path, so a reader of path never sees a
+/// partly written file. The folder must exist. Does not allocate, so the crash handler can call
+/// it.
+/// </summary>
+/// <returns>True when path holds data. On false the temporary file is deleted, and path holds
+/// what it held before.</returns>
+bool Replace_File(char const * path, char const * temporary, void const * data, unsigned length)
+{
+	if (Write_Whole_File(temporary, data, DWORD(length), FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH)
+				&& MoveFileExA(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		return(true);
+	}
+
+	DeleteFileA(temporary);
+	return(false);
+}
+
+
+/// <summary>
 /// Writes a minidump of the crashed process.
 /// </summary>
 /// <param name="path">The file to write.</param>
@@ -1194,6 +1452,32 @@ static bool Create_Artifact_Folder(void)
 
 
 /// <summary>
+/// Writes the registered launch result with the crash report folder added. Does nothing when no
+/// result is registered.
+/// </summary>
+static void Write_Launch_Result(void)
+{
+	if (!ResultRegistered.load()) {
+		return;
+	}
+
+	// A protobuf string is UTF-8, and the folder is in the ANSI code page.
+	ResultFolderText[0] = '\0';
+	if (MultiByteToWideChar(CP_ACP, 0, ArtifactFolder, -1, ResultWideFolder, MAX_PATH) == 0
+				|| WideCharToMultiByte(CP_UTF8, 0, ResultWideFolder, -1, ResultFolderText, sizeof(ResultFolderText), NULL, NULL) == 0) {
+		ResultFolderText[0] = '\0';
+	}
+
+	std::size_t length = ResultPrefixLength;
+	if (ResultFolderText[0] != '\0') {
+		ProtoWire::Put_Text_Field(ResultBuffer, length, ResultFolderField, ResultFolderText);
+	}
+
+	Replace_File(ResultPath, ResultTemporaryPath, ResultBuffer, unsigned(length));
+}
+
+
+/// <summary>
 /// Writes every artifact for this crash into a folder of its own.
 /// </summary>
 /// <param name="e_info">The saved machine state of the crashing thread.</param>
@@ -1226,6 +1510,8 @@ static void Write_Crash_Artifacts(EXCEPTION_POINTERS * e_info, DWORD crashed_thr
 	// machine is lost before the file system catches up.
 	Write_Whole_File(report_path, ExceptionReport, ExceptionReportLength,
 				FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH);
+
+	Write_Launch_Result();
 }
 
 
@@ -1333,9 +1619,6 @@ static void Release_Display(void)
 {
 	ClipCursor(NULL);
 
-	while (ShowCursor(TRUE) < 0) {
-	}
-
 	if (!WindowedMode && MainWindow != NULL) {
 		// Asynchronous because the thread that owns the window is parked in the filter and
 		// will never answer a message. The dialog is topmost, so this only tidies up behind.
@@ -1349,6 +1632,10 @@ static void Release_Display(void)
 /// </summary>
 static void Show_Recursion_Notice(void)
 {
+	if (Unattended) {
+		return;
+	}
+
 	char message[MAX_PATH + 256];
 
 	if (ArtifactFolder[0] != '\0') {
@@ -1369,6 +1656,19 @@ static void Show_Recursion_Notice(void)
 /// </summary>
 [[noreturn]] static void Show_Exception_Dialog(void)
 {
+	if (Unattended) {
+		char message[MAX_PATH + 64];
+		snprintf(message, sizeof(message), "The game crashed. A report was saved to %s\r\n", ArtifactFolder);
+
+		DWORD written = 0;
+		HANDLE const error = GetStdHandle(STD_ERROR_HANDLE);
+		if (error != NULL && error != INVALID_HANDLE_VALUE) {
+			WriteFile(error, message, (DWORD)strlen(message), &written, NULL);
+		}
+
+		Terminate_Now();
+	}
+
 	Release_Display();
 
 	INT_PTR const result = DialogBoxParam(ProgramInstance, MAKEINTRESOURCE(IDD_EXCEPTION), NULL,
@@ -1441,7 +1741,7 @@ static void Save_Machine_State(EXCEPTION_POINTERS * e_info, DWORD self)
 	// The artifacts are safe, and the dumper owns the dialog and the exit from here.
 	for (;;) {
 		SuspendThread(GetCurrentThread());
-		Sleep(1000);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 	}
 }
 
@@ -1840,6 +2140,53 @@ void Exception_Register_Log_File(char const * path)
 
 
 /// <summary>
+/// Makes a crash write prefix, an encoded result, to path, followed by the crash report folder
+/// as text field folder_field. Replaces any earlier registration; a null path leaves none. The
+/// handler cannot allocate, so prefix is copied here; call this again whenever the result changes.
+/// </summary>
+/// <returns>bool; False when the prefix or the path is too long, and then nothing is
+/// registered.</returns>
+bool Exception_Register_Result(char const * path, void const * prefix, unsigned length, unsigned folder_field)
+{
+	ResultRegistered.store(false);
+
+	if (path == NULL) {
+		return(true);
+	}
+	if (length > RESULT_PREFIX_SIZE || strlen(path) + sizeof(".tmp") > MAX_PATH) {
+		return(false);
+	}
+
+	snprintf(ResultPath, sizeof(ResultPath), "%s", path);
+	snprintf(ResultTemporaryPath, sizeof(ResultTemporaryPath), "%s.tmp", path);
+	if (length != 0) {
+		memcpy(ResultBuffer, prefix, length);
+	}
+	ResultPrefixLength = length;
+	ResultFolderField = folder_field;
+
+	ResultRegistered.store(true);
+	return(true);
+}
+
+
+void Exception_Set_Unattended(bool unattended)
+{
+	Unattended = unattended;
+
+	if (unattended) {
+		// An unattended failed assertion writes to stderr and aborts, and the abort is reported
+		// as a crash; nobody is there to answer the runtime library's dialog.
+		_set_error_mode(_OUT_TO_STDERR);
+		_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+		_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+		_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+		_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+	}
+}
+
+
+/// <summary>
 /// Records which test fault the launch options asked for.
 /// </summary>
 /// <param name="mode">The name of the fault to raise.</param>
@@ -1958,12 +2305,24 @@ void Exception_Run_Immediate_Test(void)
 }
 
 
+// SDL owns the window procedure, so the test hooks it to fault inside its dispatch.
+static LRESULT CALLBACK Test_Window_Procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
+{
+	if (message == WM_EXCEPTION_TEST) {
+		Exception_Wndproc_Test_Fault();
+		return(0);
+	}
+	return(DefSubclassProc(window, message, wparam, lparam));
+}
+
+
 /// <summary>
 /// Raises the requested test fault, for the faults that need a window to happen inside.
 /// </summary>
 void Exception_Run_Post_Window_Test(void)
 {
 	if (stricmp(TestMode, "wndproc") == 0) {
+		SetWindowSubclass(MainWindow, Test_Window_Procedure, 1, 0);
 		PostMessage(MainWindow, WM_EXCEPTION_TEST, 0, 0);
 
 	} else if (stricmp(TestMode, "timer") == 0) {
@@ -1979,3 +2338,63 @@ void Exception_Wndproc_Test_Fault(void)
 {
 	*(volatile int *)16 = 1;
 }
+
+#else
+
+void Install_Exception_Handler(void)
+{
+}
+
+
+void Exception_Register_Log_File(char const *)
+{
+}
+
+
+bool Describe_Code_Address(void const *, char * buffer, unsigned size)
+{
+	if (buffer != NULL && size != 0) {
+		buffer[0] = '\0';
+	}
+
+	return(false);
+}
+
+
+bool Exception_Register_Result(char const *, void const *, unsigned, unsigned)
+{
+	return(true);
+}
+
+
+bool Replace_File(char const *, char const *, void const *, unsigned)
+{
+	return(false);
+}
+
+
+void Exception_Set_Unattended(bool)
+{
+}
+
+
+void Exception_Set_Test_Mode(char const *)
+{
+}
+
+
+void Exception_Run_Immediate_Test(void)
+{
+}
+
+
+void Exception_Run_Post_Window_Test(void)
+{
+}
+
+
+void Exception_Wndproc_Test_Fault(void)
+{
+}
+
+#endif

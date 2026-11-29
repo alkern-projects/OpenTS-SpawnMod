@@ -7,14 +7,31 @@ when_omitted:
   value: none
 ---
 
-Everything the wall tower does follows from being the type this key names; there is no flag for it. While it is standing and undestroyed, the [connection logic](/systems/walls-and-gates/#connection-frames) reads it as a continuation of a brick or sandbag wall from all four directions at once, which is what lets a wall run turn a corner or meet another run through it. Nod wall is a separate family and never connects to it. For a house a human is playing, placing one on a brick or sandbag wall the same house owns removes that wall first, quietly and without refund, while a computer house's tower is placed on top of the surviving segment; and the tower may be placed on an undamaged segment, which no ordinary wall building may do. Once placed it forces its four cardinal neighbors to rebuild their connection frames.
+The BuildingType this key names is the wall tower. No flag on the type gives it the role, and only one type can hold it. [Wall towers](/systems/walls-and-gates/#wall-towers) describes the behavior in full.
+
+While it stands, the tower counts as a continuation of a brick or sandbag wall from all four directions, so a wall run can turn a corner or meet another run through it. Nod walls never connect to it. [Connection frames](/systems/walls-and-gates/#connection-frames) covers how runs join.
+
+The tower can be placed on a brick or sandbag wall cell its house owns, even an undamaged one; an ordinary wall piece can only replace a damaged segment. For a house a human is playing, a sellable segment under the tower is removed first, without refund. A computer house's tower stands on top of the segment and can only be placed this way on a brick wall.
+
+The tower also takes plugged-in upgrades differently from other structures. [`PowersUpToLevel`](/keys/powersuptolevel/) and [`TurretAnim`](/keys/turretanim/#wall-towers) cover the difference.
 
 :::caution[Removing a tower damages the wall around it]
-When the tower is taken off the map its four cardinal neighbors rebuild their frames, and each of those still holding an undamaged wall is then hit for 200 damage. Any wall whose [`Strength`](/keys/strength/#scope-overlaytype) is 200 or below therefore loses a stage on every side of the tower, which can start the [cascade](/systems/walls-and-gates/#stepping-through-the-stages) along the run.
+When the tower is taken off the map, each of the four adjacent cells that holds an undamaged wall takes a 200-damage hit. A wall whose [`Strength`](/keys/strength/#scope-overlaytype) is 200 or less always loses a stage. A stronger wall loses one with a chance of about 200 in its `Strength`. Either loss can start the [cascade](/systems/walls-and-gates/#stepping-through-the-stages) along the run.
 :::
 
-A node for this type precedes every base-defense placeholder a GDI plan carries, and once the tower is placed the defense node behind it moves onto the tower's cell. A tower the house already owns is left out of the buildings [defense candidates](/systems/ai-base-building/#base-defenses) have their prerequisites tested against, but for a GDI house the type is put back into that list unconditionally, so a GDI defense that names it as a prerequisite is buildable before any tower stands.
+## Computer bases
 
-:::danger[Every base-building computer house reads this type]
-A base-defense node the planner cannot fill is compared against this type before it is deleted, whatever the house is named, and a house named "GDI" reads it again while laying its plan and its wall. With no type named here the game crashes on whichever of those paths runs first — for GDI, already while laying the plan.
+Each rules file that sets `WallTower` also replaces the first side's [`AIWallTowers`](/keys/aiwalltowers/) list with the named type, which is how the computer's GDI bases get their towers. An `AIWallTowers=` in that side's own section of the same file overrides it. The towers a computer house plans come from its side's `AIWallTowers`, not from this key.
+
+When the computer places the tower this key names, the next base defense in its plan moves onto the tower's cell. Other types on an `AIWallTowers` list do not move it.
+
+When a player's base passes to the computer, each tower of this type holding at least one upgrade fills the next unfilled base-defense placeholder in the computer's plan, and its last upgrade is written in after it. The house's side does not matter, but two conditions do:
+
+- A placeholder must remain. Once the plan has none left, no further tower is written.
+- One of the house's factories must be able to build the tower type under the normal build rules.
+
+A tower of this type without an upgrade is left out, and so is a tower of any other type unless it is [`IsBaseDefense=yes`](/keys/isbasedefense/#scope-buildingtype).
+
+:::caution[Leave IsBaseDefense off the tower type]
+A tower type with `IsBaseDefense=yes` is not left out when it has no upgrade. When a base holding such a tower passes to the computer, the game reads an upgrade the tower does not have, which can crash it.
 :::

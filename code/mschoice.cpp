@@ -17,7 +17,8 @@
 #include "ccini.h"
 #include "data.h"
 #include "dbgprint.h"
-#include "dsaudio.h"
+#include "gametext.h"
+#include "audio/audioengine.h"
 #include "globals.h"
 #include "goptions.h"
 #include "mixfile.h"
@@ -146,7 +147,7 @@ bool MapChoice::Initialize(char const * house_name)
 		}
 	}
 
-	if (Audio_Available()) {
+	if (AudioEngine.Is_Available()) {
 		if (ini.Get_String(house_name, "Sounds", NULL, section, sizeof(section)) > 0) {
 			for (index = 0; index < ini.Entry_Count(section); index++) {
 				char const * entry = ini.Get_Entry(section, index);
@@ -264,7 +265,7 @@ short MapChoice::Get_Stage_ID(MapStage * stage)
 /// <returns>Returns with a pointer to the sound effect. Otherwise, NULL is returned.</returns>
 MSSfxEntry * MapChoice::Find_Sound(char const * name)
 {
-	if (!Audio_Available()) return(NULL);
+	if (!AudioEngine.Is_Available()) return(NULL);
 	if (name == NULL) return(NULL);
 	for (int i = 0; i < SoundEntries.Count(); i++) {
 		MSSfxEntry * sfx = SoundEntries[i];
@@ -304,7 +305,7 @@ MapStage::MapStage(INIClass const & ini, char const * label) :
 	Description = NULL;
 	if (ini.Get_String(label, "Description", NULL, buffer, sizeof(buffer)) > 0) {
 		int txt = atol(buffer);
-		if (txt == TXT_NONE && isalpha(buffer[0])) {
+		if (txt == TXT_NONE && isalpha((unsigned char)buffer[0])) {
 			if (strlen(buffer) != 0) {
 				Description = (char *)malloc(1024);
 				if (Description != NULL) {
@@ -315,6 +316,7 @@ MapStage::MapStage(INIClass const & ini, char const * label) :
 			char const * desc = Fetch_String(txt);
 			Description = strdup(desc);
 		}
+		Game_Text_Lines_In_Place(Description);
 	}
 
 	VoiceOver = NULL;
@@ -520,6 +522,7 @@ MSTextEntry::MSTextEntry(char * string) :
 	token = strtok(NULL, ",");
 	if (token != NULL) {
 		String = strdup(token);
+		Game_Text_Lines_In_Place(String);
 	}
 }
 
@@ -572,7 +575,7 @@ MSSfxEntry::MSSfxEntry(char const * name, char * string) :
 	Sample(NULL),
 	Volume(255)
 {
-	if (name != NULL && Audio_Available()) {
+	if (name != NULL && AudioEngine.Is_Available()) {
 
 		char * file_name = strtok(string, ",");
 		char * volume_str = strtok(NULL, ",");
@@ -612,7 +615,8 @@ MSSfxEntry::MSSfxEntry(char const * name, char * string) :
 MSSfxEntry::~MSSfxEntry(void)
 {
 	if (Sample != NULL) {
-		Audio.Stop_Sample_Playing(Sample);
+		AudioEngine.Stop_Sample_Playing(Sample);
+		AudioEngine.Release_Sample(Sample);
 		if (AllocLoaded == true) {
 			delete Sample;
 		}
@@ -632,6 +636,6 @@ MSSfxEntry::~MSSfxEntry(void)
 void MSSfxEntry::Play(void)
 {
 	if (Sample != NULL) {
-		Audio.Play_Sample(Sample, 255, int(Volume * Options.SoundVolume));
+		AudioEngine.Play_Sample(Sample, AUDIO_GROUP_SFX, (float)Volume / 255.0f, 255);
 	}
 }

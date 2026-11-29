@@ -62,6 +62,7 @@
 #include "scenario.h"
 
 #include "_bench.h"
+#include "_deploymentconfig.h"
 #include "_keyboar.h"
 #include "_logic.h"
 #include "_map.h"
@@ -73,6 +74,7 @@
 #include "_tactica.h"
 #include "_timer.h"
 #include "_tooltip.h"
+#include "_ui.h"
 #include "_wsproto.h"
 #include "addon.h"
 #include "aircraft.h"
@@ -83,14 +85,17 @@
 #include "building.h"
 #include "builtype.h"
 #include "campaign.h"
+#include "ccfile.h"
 #include "ccrand.h"
-#include "cctooltip.h"
 #include "cell.h"
+#include "chat.h"
 #include "conquer.h"
 #include "convert.h"
 #include "crc.h"
+#include "ctrlgroup.h"
 #include "data.h"
 #include "dbgprint.h"
+#include "deploymentconfig.h"
 #include "egos.h"
 #include "empulse.h"
 #include "enviro.h"
@@ -103,10 +108,11 @@
 #include "infatype.h"
 #include "init.h"
 #include "inline.h"
+#include "intro.h"
 #include "ion.h"
 #include "ipxmgr.h"
 #include "isotype.h"
-#include "language\language.h"
+#include "language/language.h"
 #include "light.h"
 #include "logic.h"
 #include "mainopt.h"
@@ -115,6 +121,8 @@
 #include "misc.h"
 #include "mouse.h"
 #include "movie.h"
+#include "movieskip.h"
+#include "mplayer.h"
 #include "mpu.h"
 #include "msgbox.h"
 #include "netdlg.h"
@@ -122,20 +130,29 @@
 #include "overlay.h"
 #include "overtype.h"
 #include "partsys.h"
+#include "pcx.h"
 #include "preview.h"
 #include "progress.h"
 #include "psystype.h"
 #include "queue.h"
+#include "restate.h"
 #include "revent.h"
 #include "rules.h"
+#include "savemgr.h"
 #include "savestream.h"
 #include "scheme.h"
 #include "score.h"
 #include "script.h"
+#include "sdl/sdlwindow.h"
 #include "session.h"
 #include "smudge.h"
+#include "spawnhouse.h"
+#include "statehash.h"
+#include "stats.h"
 #include "surface.h"
 #include "swizzle.h"
+#include "syncrechook.h"
+#include "syncreport.h"
 #include "tactical.h"
 #include "tag.h"
 #include "tagtype.h"
@@ -147,30 +164,41 @@
 #include "tracker.h"
 #include "trigger.h"
 #include "trigtype.h"
+#include "trim.h"
 #include "tube.h"
+#include "tutorial.h"
+#include "ui/screens/diplomacy/uidiplomacy.h"
+#include "ui/uishell.h"
+#include "uitooltip.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vein.h"
+#include "voc.h"
 #include "vox.h"
 #include "wave.h"
 #include "waypoint.h"
-#include "wonline.h"
+#include "win.h"
 #include "wsproto.h"
 #include "orders.h"
+#include "xstraw.h"
 
 #include "bench.hh"
 
 #include <algorithm>
+#include <utility>
+#include <vector>
 
 CDTimerClass<SystemTimerClass> ScenUnusedTimer;
 
 
-static void Remove_AI_Players(void);
+static void Assign_Start_Positions(bool official);
+static void Read_Spawn_Houses(CCINIClass const & ini);
 static void Create_Units(bool official);
 static Cell const Clip_Scatter(Cell const & cell, int maxdist);
 static Cell const Clip_Move(Cell const & cell, FacingType facing, int dist);
 static void Multiplayer_Last_Minute_Fixups(bool official = true);
 static char const * Pick_Load_Background_Name(Point2D & text_pos);
+static int Load_Scenario_File(CCINIClass & ini, char const * name, bool withdigest);
 
 
 /***********************************************************************************************
@@ -239,7 +267,6 @@ void ScenarioClass::Reset(void)
 	ShroudTimer = 0;
 	FogTimer = 0;
 	IceGrowthTimer = 0;
-	VeinGrowthTimer = 0;
 	AmbientChangeTimer = 0;
 	Theater = THEATER_NONE;
 	IntroMovie = VQ_NONE;
@@ -251,11 +278,16 @@ void ScenarioClass::Reset(void)
 	PreMapSelectMovie = VQ_NONE;
 	TransitTheme = THEME_NONE;
 	PlayerHouse = HOUSE_FIRST;
+	PlayerSide = SIDE_FIRST;
+	LoadScreen[0] = '\0';
+	LoadScreenX = 0;
+	LoadScreenY = 0;
 	CarryOverPercent = 0;
 	CarryOverCap = 0;
 	Percent = 0;
 	BridgeCount = 0;
 	IsFreeRadar = false;
+	IsFreeRadarOnLowPower = false;
 	IsTrainCargo = false;
 	IsTibGrowth = true;
 	IsVeinGrowth = true;
@@ -271,8 +303,8 @@ void ScenarioClass::Reset(void)
 	IsTruckCrate = false;
 	IsMoneyTiberium = false;
 	IsIgnoreGlobalAITriggers = false;
-	IsGDI = true;
 	IsMultiplayerOnly = false;
+	IsMPAIBaseNodes = false;
 	IsCrateBeenPickedUp = false;
 	FadeTimer = 0;
 	StartingDropships = 0;
@@ -294,6 +326,7 @@ void ScenarioClass::Reset(void)
 	Stage = 0;
 	IsInputLocked = false;
 	IsTiberiumDeathToVisceroid = true;
+	Special.Init();
 
 	AllowableUnits.Clear();
 	AllowableUnitMaximums.Clear();
@@ -334,6 +367,20 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 
 	Scen->Campaign = campaign;
 
+	// Only a campaign numbers its missions; elsewhere the number is hashed, so every machine uses 1.
+	if (Session.Type != GAME_NORMAL) {
+		Scen->Scenario = 1;
+	}
+
+	// A game played alone starts at the speed it was set up with or last ran at, or at the speed
+	// of an order the last scenario left waiting. Orders the last scenario left queued are
+	// dropped, since their frame numbers belong to it.
+	if (!Session.Is_Network_Game()) {
+		Session.Options.GameSpeed = Session.Pending_Game_Speed();
+		OutList.clear();
+		DoList.clear();
+	}
+
 	DebugString("\n----- Starting scnenario: %s -----\n", name);
 	DebugString("Player Count: %d\n", Session.Players.Count());
 
@@ -343,10 +390,12 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	Theme.Stop();
 
 	if ((briefing == true) && (campaign != CAMPAIGN_NONE) && (Scen->Scenario == 1) && (Campaigns[Scen->Campaign]->CDNumber < 2)) {
-		Play_Movie("INTRO.VQA", THEME_NONE, true);
+		Choose_Side(Campaigns[Scen->Campaign]->CDNumber);
 	}
 
 	DebugString("Reading scenario: %s\n", name);
+
+	Reset_Float_State();
 
 	if (!Read_Scenario(name)) {
 		return(false);
@@ -363,12 +412,34 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	**	If there's no briefing movie, restate the mission at the beginning.
 	*/
 	char buffer[25];
+	bool has_briefing_movie = Scen->BriefMovie != VQ_NONE;
 
-	if (Scen->BriefMovie != VQ_NONE) {
-		wsprintf(buffer, "%s.VQA", Movies[Scen->BriefMovie]);
+	if (has_briefing_movie) {
+		snprintf(buffer, sizeof(buffer), "%s.VQA", Movies[Scen->BriefMovie]);
+		has_briefing_movie = CCFileClass(buffer).Is_Available();
 	}
 
-	if (Scen->StartingDropships > 0) {
+	bool transit_playing = false;
+
+	if (briefing && Session.Type == GAME_NORMAL && !has_briefing_movie) {
+		if (Scen->TransitTheme != THEME_NONE) {
+			Theme.Play_Song(Scen->TransitTheme);
+			transit_playing = true;
+		}
+
+		Restate_Mission(Scen);
+	}
+
+	/*
+	 * An action movie carries its own sound, so the music the page opened with makes way for
+	 * it rather than playing underneath.
+	 */
+	if (transit_playing && briefing && Scen->ActionMovie != VQ_NONE) {
+		Theme.Stop(true);
+	}
+
+	// The loadout is picked on this machine alone, so only a campaign offers the screen.
+	if (Scen->StartingDropships > 0 && Session.Type == GAME_NORMAL) {
 		Dropship_Screen();
 	}
 
@@ -377,7 +448,9 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	}
 
 	if (Scen->ActionMovie == VQ_NONE && Scen->TransitTheme != THEME_NONE) {
-		Theme.Queue_Song(Scen->TransitTheme);
+		// A transit theme already playing behind the briefing hands over to the playlist
+		// unless it repeats; one not yet playing is queued.
+		Theme.Queue_Song(transit_playing ? THEME_PICK_ANOTHER : Scen->TransitTheme);
 	} else {
 		Theme.Queue_Song(THEME_PICK_ANOTHER);
 	}
@@ -391,6 +464,31 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	Update_Visible_Surface();
 
 	Scen->ElapsedTimer.Start();
+	SaveManager.Autosave.Schedule(Frame);
+
+	if (Session.Type == GAME_NORMAL) {
+		/*
+		 * A mission is named by how hard it is rather than by the slot the computer plays at,
+		 * and the two run opposite ways: the computer on its easiest table is the hardest game.
+		 */
+		static int const _difficulty_names[DIFF_COUNT] = { TXT_HARD, TXT_MEDIUM, TXT_EASY };
+
+		char message[64];
+		char const * named = Session.DifficultyName;
+
+		if (named[0] == '\0') {
+			named = Fetch_String(_difficulty_names[std::clamp((int)Scen->CDifficulty, 0, DIFF_COUNT - 1)]);
+		}
+
+		sprintf(message, Fetch_String(TXT_DIFFICULTY_LEVEL), named);
+		Session.Messages.Add_Message(NULL, 0, message, PlayerPtr->Scheme,
+			TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW),
+			int(Rule->MessageDelay * TICKS_PER_MINUTE));
+	}
+
+	// A campaign mission's carried-over money and globals are restored after this returns,
+	// so the start state is recorded at the first frame rather than here.
+	StateHash::Arm_Start();
 
 	ScenarioActive = true;
 	TacticalActive = true;
@@ -501,7 +599,7 @@ bool Wait_For_Players_To_Load(void)
 	CDTimerClass<SystemTimerClass> wait_timeout;
 	CDTimerClass<SystemTimerClass> timer = TIMER_SECOND * 5;
 
-	wait_timeout = 60 * TIMER_SECOND;
+	wait_timeout = Session.ConnTimeout;
 	double last_progress = Progress.Get_Current_Progress();
 
 	for (;;) {
@@ -526,7 +624,7 @@ bool Wait_For_Players_To_Load(void)
 		}
 
 		if (current_progress != last_progress) {
-			wait_timeout = 60 * TIMER_SECOND;
+			wait_timeout = Session.ConnTimeout;
 			last_progress = current_progress;
 		}
 
@@ -536,6 +634,40 @@ bool Wait_For_Players_To_Load(void)
 		}
 	}
 	return(true);
+}
+
+
+/// <summary>
+/// Puts the picture a launch file asked for, or without one the picture the scenario kept from
+/// the launch that started it, in place of the game's own loading backdrop, and its bar position
+/// in place of the game's. A picture that is missing leaves both alone. The position is taken
+/// to be within the picture, so it is centered along with it.
+/// </summary>
+/// <returns>Returns with where the picture came from, or NULL when the game's own stands.</returns>
+static char const * Apply_Custom_Load_Screen(char const * & background, Point2D & bar)
+{
+	bool launched = Session.LoadScreen[0] != '\0';
+	char const * name = launched ? Session.LoadScreen : Scen->LoadScreen;
+	int x = launched ? Session.LoadScreenX : Scen->LoadScreenX;
+	int y = launched ? Session.LoadScreenY : Scen->LoadScreenY;
+	if (name[0] == '\0') {
+		return(NULL);
+	}
+
+	CCFileClass file(name);
+	if (!file.Is_Available()) {
+		DebugString("The load screen %s is missing.\n", name);
+		return(NULL);
+	}
+
+	background = name;
+
+	int width = 0;
+	int height = 0;
+	if (x > 0 && y > 0 && Read_PCX_Size(file, width, height)) {
+		bar = Point2D(x, y) + Point2D((VisibleRect.Width - width) / 2, (VisibleRect.Height - height) / 2);
+	}
+	return(launched ? "from the launch file" : "kept by the scenario");
 }
 
 
@@ -561,7 +693,6 @@ bool Wait_For_Players_To_Load(void)
  *=============================================================================================*/
 bool Read_Scenario(char const * fname)
 {
-	bool read_ok = true;
 	char name[_MAX_PATH];
 
 	strcpy(name, fname);
@@ -579,13 +710,20 @@ bool Read_Scenario(char const * fname)
 
 	char * ext = name + strlen(name) - 4;
 
-	if (stricmp((ext), ".SED") == 0) {
-		Scen->IsRandom = true;
-		DebugString("Scen->IsRandom = true\n");
-	} else {
-		Scen->IsRandom = false;
-		DebugString("Scen->IsRandom = false\n");
+	// Any file but a seed file is read once, both to see whether it asks to be generated and to play.
+	CCINIClass requested;
+	bool const is_seed_file = (stricmp(ext, ".SED") == 0);
+	bool file_read = false;
+	bool random_map = false;
+	if (!is_seed_file) {
+		file_read = Load_Scenario_File(requested, name, true) != 0;
+		if (file_read) {
+			random_map = requested.Get_Bool("Basic", "RandomMap", false);
+		}
 	}
+
+	Scen->IsRandom = is_seed_file || random_map;
+	DebugString("Scen->IsRandom = %s\n", Scen->IsRandom ? "true" : "false");
 
 	if (!Debug_Map) {
 
@@ -597,6 +735,8 @@ bool Read_Scenario(char const * fname)
 
 		Point2D prog_bar_pos;
 		char const * background = Pick_Load_Background_Name(prog_bar_pos);
+		char const * source = Apply_Custom_Load_Screen(background, prog_bar_pos);
+		DebugString("Loading screen %s%s%s%s\n", background, source != NULL ? " (" : "", source != NULL ? source : "", source != NULL ? ")" : "");
 		Progress.Initialize(100, players);
 
 		char * prog_msg = NULL;
@@ -610,7 +750,7 @@ bool Read_Scenario(char const * fname)
 		Progress.Set_Graphic_Data((players > 1) ? "PROGBARM.SHP" : "PROGBAR.SHP", background, prog_msg, prog_bar_pos);
 		Progress.Display_Progress();
 
-		if (PacketTransport != NULL && Ipx.Transport_Mode() == IPXManagerClass::TRANSPORT_WOL && Session.Players.Count() > 1) {
+		if (PacketTransport != NULL && Ipx.Transport_Mode() == IPXManagerClass::TRANSPORT_DIRECT && Session.Players.Count() > 1) {
 			DebugString("Setting addresses for UDP broadcast\n");
 			PacketTransport->Clear_Broadcast_Addresses();
 
@@ -621,21 +761,60 @@ bool Read_Scenario(char const * fname)
 		}
 	}
 
-	if (Scen->IsRandom) {
-		read_ok = RandomMapGen.SeedData.Load(name);
+	ScenarioState state = ScenarioState::Ok;
 
-		if (read_ok) {
-			RandomMapGen.Generate_Random_Map(false, NULL);
-			Multiplayer_Last_Minute_Fixups();
+	if (Scen->IsRandom) {
+		bool loaded = true;
+		if (random_map) {
+			RandomMapGen.SeedData.Read_INI(requested);
+		} else {
+			loaded = RandomMapGen.SeedData.Load(name);
+		}
+
+		if (loaded) {
+			RandomMapGen.SeedData.Fixup_Settings();
+
+			// Such a file makes a new map each match, from the seed every machine was given.
+			if (random_map) {
+				RandomMapGen.SeedData.Seed = Seed;
+			}
+
+			state = RandomMapGen.Generate_Random_Map(false, random_map ? &requested : NULL);
+			if (state == ScenarioState::Ok) {
+				Multiplayer_Last_Minute_Fixups();
+			}
+		} else {
+			state = ScenarioState::NotRead;
 		}
 		strcpy(Scen->ScenarioName, name);
+	} else if (file_read) {
+		strcpy(Scen->ScenarioName, name);
+		state = Read_Scenario_INI(requested);
 	} else {
-		read_ok = Read_Scenario_INI(name);
+		DebugString("Scenario ini load failed!\n");
+		state = ScenarioState::NotRead;
 	}
 
-	if (!read_ok) {
-		DebugString("Error - Unable to read scenario: %s\n", name);
-		WWMessageBox().Process(TXT_UNABLE_READ_SCENARIO, TXT_OK);
+	if (state != ScenarioState::Ok) {
+		char message[_MAX_PATH + 256];
+		char const * text = NULL;
+
+		if (state == ScenarioState::TerrainDamaged) {
+			// An older language library answers with an empty string, which would show a
+			// message box with nothing in it.
+			char const * damaged = Fetch_String(TXT_SCENARIO_DATA_DAMAGED);
+			if (damaged[0] != '\0') {
+				snprintf(message, sizeof(message), damaged, name);
+				text = message;
+			}
+		}
+
+		if (text == NULL) {
+			text = Fetch_String(TXT_UNABLE_READ_SCENARIO);
+		}
+
+		DebugString("Error - %s\n", text);
+		WWMessageBox().Process(text, TXT_OK);
 
 		BEnd(BENCH_SCENARIO);
 		ScenarioInit--;
@@ -666,6 +845,8 @@ bool Read_Scenario(char const * fname)
 
 	Session.SawGameCompletion = false;
 	Session.OutOfSync = false;
+	Sync_Report_Reset();
+	Sync_Recorder_Arm();
 
 	bool all_loaded = Wait_For_Players_To_Load();
 
@@ -767,7 +948,10 @@ void Fill_In_Data(void)
 
 		if (tp->Attaches_To() & ATTACH_HOUSE) {
 			TagClass * tt = Find_Or_Make(tp);
-			House_From_HousesType(tt->Class->FirstTrigger->House->House)->HouseTags.Add(tt);
+			HouseClass * owner = tt->Class->FirstTrigger->House;
+			if (owner != NULL) {
+				owner->HouseTags.Add(tt);
+			}
 		}
 	}
 
@@ -794,8 +978,8 @@ void Fill_In_Data(void)
 	*/
 	for (index = 0; index < TagTypes.Count(); index++) {
 		TagTypeClass * tp = TagTypes[index];
-		if (tp->Is_Allow_Win()) {
-			Houses[tp->FirstTrigger->House->HeapID]->Blockage++;
+		if (tp->Is_Allow_Win() && tp->FirstTrigger->House != NULL) {
+			tp->FirstTrigger->House->Blockage++;
 		}
 	}
 
@@ -811,7 +995,7 @@ void Fill_In_Data(void)
 				TiberiumClass const * tib = Tiberiums[0];
 
 				while (money > tib->CreditValue && hptr->Available_Storage() > 0) {
-					hptr->Harvested(1, TiberiumType(0));
+					hptr->Harvested(1, TiberiumType(0), INCOME_STARTING_FILL_SILOS);
 					money -= tib->CreditValue;
 				}
 			}
@@ -878,7 +1062,7 @@ void Post_Load_Game(void)
 	AnimClass::Post_Load_Game();
 
 	Map.Flag_To_Redraw(GS_REDRAW_ALL);
-	InvalidateRect(MainWindow, NULL, FALSE);
+	Main_Window_Request_Repaint();
 }
 
 
@@ -902,6 +1086,11 @@ void Post_Load_Game(void)
  *=============================================================================================*/
 void Clear_Scenario(void)
 {
+	Stop_All_Sound_Effects();
+	Sync_Recorder_Disarm();
+	StateHash::Clear_Start();
+	UI_Diplomacy_Close();
+
 	int index;
 
 	AttackMove::Clear();
@@ -911,6 +1100,7 @@ void Clear_Scenario(void)
 	PlayerPtr = NULL;
 
 	Scen->Reset();
+	TutorialText.Clear_Overrides();
 
 	IonStormClass::Ion_Storm_End();
 
@@ -921,6 +1111,8 @@ void Clear_Scenario(void)
 		}
 	}
 	Delete_All_Objects();
+	Reset_Selection_Filters();
+	Chat_Reset_Filters();
 	for (index = 0; index < IsometricTileTypes.Count(); index++) {
 		AbstractTypes.Add(IsometricTileTypes[index]);
 	}
@@ -929,11 +1121,14 @@ void Clear_Scenario(void)
 
 	Map.ZoneConnections.Clear();
 
-	TagClass::Init();
+	TagClass::Delete_All();
 
 	for (index = 0; index < ARRAY_SIZE(Scen->GlobalFlags); index++) {
 		Scen->Set_Global_To(index, false);
 	}
+
+	// Clearing a global left set by the previous game marks a change the next game must not see.
+	Scen->IsGlobalChanged = false;
 
 	delete TacticalMap;
 	TacticalMap = new Tactical;
@@ -941,11 +1136,7 @@ void Clear_Scenario(void)
 
 	LightSourceClass::Recalc = false;
 	while (Objects.Count()) {
-		if (Objects[0]->RTTI == RTTI_BULLET) {
-			Objects[0]->Release();
-		} else {
-			delete Objects[0];
-		}
+		delete Objects[0];
 	}
 
 	LightSourceClass::Recalc = true;
@@ -962,6 +1153,7 @@ void Clear_Scenario(void)
 	IonStormClass::Init();
 	EMPulseClass::Reset();
 	VeinholeMonsterClass::Reset();
+	CellClass::Reset_Clear_Icon_Pattern();
 
 	TiberiumClass::Deinit_Tiberium_Spread_System();
 	TiberiumClass::Deinit_Tiberium_Growth_System();
@@ -981,6 +1173,7 @@ void Clear_Scenario(void)
 
 	DebugString("CurrentObjects.Clear()\n");
 	CurrentObject.Clear();
+	ControlGroups.Clear();
 
 	DebugString("Scen->Clear_All_Waypoints()\n");
 	Scen->Clear_All_Waypoints();
@@ -1019,9 +1212,7 @@ void Clear_Scenario(void)
 void Do_Win(void)
 {
 	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) {
-		if (!Session.Play) {
-			Wait_For_End_Of_Queue();
-		}
+		Wait_For_End_Of_Queue();
 	}
 
 	ScenarioActive = false;
@@ -1032,6 +1223,7 @@ void Do_Win(void)
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
 	Hide_Mouse();
+	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	/*
@@ -1046,14 +1238,22 @@ void Do_Win(void)
 	**	Stop here if this is a multiplayer game.
 	*/
 	if (Session.Type != GAME_NORMAL) {
-		if (!Session.Play) {
-			Session.GamesPlayed++;
+		Session.GamesPlayed++;
+
+		if (Session.SkipScoreScreen) {
+			DebugString("Passing over the score screen.\n");
+		} else {
 			Multi_Score_Presentation();
-			Session.CurGame++;
-			if (Session.CurGame >= MAX_MULTI_GAMES) {
-				Session.CurGame = MAX_MULTI_GAMES - 1;
-			}
 		}
+
+		Session.CurGame++;
+		if (Session.CurGame >= MAX_MULTI_GAMES) {
+			Session.CurGame = MAX_MULTI_GAMES - 1;
+		}
+
+		// Nothing keeps the machines in step past the score screen, so ESC ends this movie alone.
+		MovieSkip::LocalScope local;
+		Play_Movie(Scen->WinMovie);
 
 		GameActive = false;
 		Show_Mouse();
@@ -1063,77 +1263,72 @@ void Do_Win(void)
 	Play_Movie(Scen->WinMovie);
 
 	/*
-	**	Do the ending screens only if not playing back a recorded game.
+	**	If the score presentation should be performed, then do
+	**	so now.
 	*/
-	if (!Session.Play) {
-		/*
-		**	If the score presentation should be performed, then do
-		**	so now.
-		*/
-		Keyboard->Clear();
+	Keyboard->Clear();
 
-		if (!Scen->IsSkipScore) {
-			ScoreClass().Presentation();
-		}
-
-		if (Scen->PostScoreMovie != VQ_NONE) {
-			Play_Movie(Scen->PostScoreMovie);
-		}
-		if (Scen->PreMapSelectMovie != VQ_NONE) {
-			Play_Movie(Scen->PreMapSelectMovie);
-		}
-
-		if (Scen->IsOneTimeOnly) {
-			GameActive = false;
-			Show_Mouse();
-			return;
-		}
-
-		/*
-		**	If this scenario is flagged as ending the game then print the credits and exit.
-		*/
-		if (Scen->IsEndOfGame) {
-			if (Scen->Campaign != CAMPAIGN_NONE) {
-				Play_Movie(Campaigns[Scen->Campaign]->FinalMovie);
-			}
-			Show_Who_Was_Responsible();
-#ifdef _DEMO
-			Load_Title_Page("tsdemoss.pcx", true);
-			Keyboard->Clear();
-			Keyboard->Get();
-#endif
-			GameActive = false;
-			Show_Mouse();
-			return;
-		}
-
-		/*
-		** Hack section.  If it's allied scenario 10, variation A, then skip the
-		** score and map selection, don't increment scenario, and set it to
-		** variation B.
-		*/
-		if (Scen->IsNoMapSel) {
-#ifdef _DEMO
-			if (Scen->GlobalFlags[1].Value) {
-				strcpy(Scen->ScenarioName, Scen->AltNextScenarioName);
-			} else {
-				strcpy(Scen->ScenarioName, Scen->NextScenarioName);
-			}
-#else
-			if (Scen->GlobalFlags[1].Value) {
-				Map_Select_Advance(Scen, Scen->AltNextScenarioName);
-			} else {
-				Map_Select_Advance(Scen, Scen->NextScenarioName);
-			}
-#endif
-		} else {
-			Show_Mouse();
-			Map_Selection(Scen);
-			Hide_Mouse();
-		}
-
-		Keyboard->Clear();
+	if (!Scen->IsSkipScore) {
+		ScoreClass().Presentation();
 	}
+
+	if (Scen->PostScoreMovie != VQ_NONE) {
+		Play_Movie(Scen->PostScoreMovie);
+	}
+	if (Scen->PreMapSelectMovie != VQ_NONE) {
+		Play_Movie(Scen->PreMapSelectMovie);
+	}
+
+	if (Scen->IsOneTimeOnly) {
+		GameActive = false;
+		Show_Mouse();
+		return;
+	}
+
+	/*
+	**	If this scenario is flagged as ending the game then print the credits and exit.
+	*/
+	if (Scen->IsEndOfGame) {
+		if (Scen->Campaign != CAMPAIGN_NONE) {
+			Play_Movie(Campaigns[Scen->Campaign]->FinalMovie);
+		}
+		Show_Who_Was_Responsible();
+#ifdef _DEMO
+		Load_Title_Page("tsdemoss.pcx", true);
+		Keyboard->Clear();
+		Keyboard->Get();
+#endif
+		GameActive = false;
+		Show_Mouse();
+		return;
+	}
+
+	/*
+	** Hack section.  If it's allied scenario 10, variation A, then skip the
+	** score and map selection, don't increment scenario, and set it to
+	** variation B.
+	*/
+	if (Scen->IsNoMapSel) {
+#ifdef _DEMO
+		if (Scen->GlobalFlags[1].Value) {
+			strcpy(Scen->ScenarioName, Scen->AltNextScenarioName);
+		} else {
+			strcpy(Scen->ScenarioName, Scen->NextScenarioName);
+		}
+#else
+		if (Scen->GlobalFlags[1].Value) {
+			Map_Select_Advance(Scen, Scen->AltNextScenarioName);
+		} else {
+			Map_Select_Advance(Scen, Scen->NextScenarioName);
+		}
+#endif
+	} else {
+		Show_Mouse();
+		Map_Selection(Scen);
+		Hide_Mouse();
+	}
+
+	Keyboard->Clear();
 
 	Show_Mouse();
 
@@ -1170,9 +1365,7 @@ void Do_Win(void)
 void Do_Lose(void)
 {
 	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) {
-		if (!Session.Play) {
-			Wait_For_End_Of_Queue();
-		}
+		Wait_For_End_Of_Queue();
 	}
 
 	ScenarioActive = false;
@@ -1184,6 +1377,7 @@ void Do_Lose(void)
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
 	Hide_Mouse();
 
+	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	/*
@@ -1209,15 +1403,22 @@ void Do_Lose(void)
 	**	Stop here if this is a multiplayer game.
 	*/
 	if (Session.Type != GAME_NORMAL) {
-		if (!Session.Play) {
-			Session.GamesPlayed++;
-			Multi_Score_Presentation();
-			Session.CurGame++;
+		Session.GamesPlayed++;
 
-			if (Session.CurGame >= MAX_MULTI_GAMES) {
-				Session.CurGame = MAX_MULTI_GAMES - 1;
-			}
+		if (Session.SkipScoreScreen) {
+			DebugString("Passing over the score screen.\n");
+		} else {
+			Multi_Score_Presentation();
 		}
+
+		Session.CurGame++;
+
+		if (Session.CurGame >= MAX_MULTI_GAMES) {
+			Session.CurGame = MAX_MULTI_GAMES - 1;
+		}
+
+		MovieSkip::LocalScope local;
+		Play_Movie(Scen->LoseMovie);
 		GameActive = false;
 		Show_Mouse();
 		return;
@@ -1231,7 +1432,7 @@ void Do_Lose(void)
 	Draw_Menu_Background();
 	Show_Mouse();
 
-	if (!Session.Play && !WWMessageBox().Process(TXT_TO_REPLAY, TXT_YES, TXT_NO)) {
+	if (!WWMessageBox().Process(TXT_TO_REPLAY, TXT_YES, TXT_NO)) {
 		Keyboard->Clear();
 		Start_Scenario(Scen->ScenarioName, false, Scen->Campaign);
 		Environment.Restore();
@@ -1272,6 +1473,7 @@ void Do_Restart(void)
 	*/
 	CDTimerClass<SystemTimerClass> timer;
 	timer = TICKS_PER_SECOND * 4;
+	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
@@ -1309,6 +1511,7 @@ void Do_Abort(void)
 	Keyboard->Clear();
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
+	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	Stop_Speaking();
@@ -1340,52 +1543,70 @@ void ScenarioClass::Set_Scenario_Name(char const * name)
 }
 
 
-/***********************************************************************************************
- * Read_Scenario_INI -- Read specified scenario INI file.                                      *
- *                                                                                             *
- *    Read in the scenario INI file. This routine only sets the game                           *
- *    globals with that data that is explicitly defined in the INI file.                       *
- *    The remaining necessary interpolated data is generated elsewhere.                        *
- *                                                                                             *
- * INPUT:                                                                                      *
- *          root      root filename for scenario file to read                                  *
- *                                                                                             *
- *          fresh      true = should the current scenario be cleared?                          *
- *                                                                                             *
- * OUTPUT:  bool; Was the scenario read successful?                                            *
- *                                                                                             *
- * WARNINGS:   none                                                                            *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   10/07/1992 JLB : Created.                                                                 *
- *=============================================================================================*/
-bool Read_Scenario_INI(char const * fname, bool)
+/// <summary>
+/// Fills the database from the copy of the scenario file the scenario holds.
+/// </summary>
+/// <returns>What the INI load returned: 0 when nothing loaded.</returns>
+static int Load_Held_Scenario_File(CCINIClass & ini, char const * name, bool withdigest)
 {
-	Frame = 0;
+	DebugString("Load_Held_Scenario_File - %s read from the held copy (%d bytes)\n", name, Scen->SourceFile.Size());
 
-	if (TournamentTime > 0) {
-		TournamentTimer = TournamentTime * TICKS_PER_MINUTE;
+	BufferStraw straw(Scen->SourceFile.Data(), Scen->SourceFile.Size());
+	return(ini.Load(straw, withdigest, false, name));
+}
+
+
+/// <summary>
+/// Fills the database from the scenario file with the given name: from the copy the scenario
+/// keeps when that is the file, and otherwise from disk, whose bytes then replace the kept copy.
+/// </summary>
+/// <returns>What the INI load returned: 0 when nothing loaded.</returns>
+static int Load_Scenario_File(CCINIClass & ini, char const * name, bool withdigest)
+{
+	if (Scen->SourceFile.Matches(name)) {
+		return(Load_Held_Scenario_File(ini, name, withdigest));
 	}
 
-	/*
-	**	Create scenario filename and read the file.
-	*/
-	CCINIClass ini;
-	CCFileClass file(fname);
-
-	DebugString("Read_Scenario_INI - Filename is %s\n", fname);
-
-	int result = ini.Load(file, true);
-
-	if (result == 0) {
-		DebugString("Scenario ini load failed!\n");
-		return(false);
+	CCFileClass file(name);
+	if (!file.Is_Available() || !file.Open(FileClass::READ)) {
+		DebugString("Load_Scenario_File - %s is not available\n", name);
+		return(0);
 	}
 
-	strcpy(Scen->ScenarioName, fname);
+	std::vector<char> bytes;
+	int size = file.Size();
+	if (size > 0) {
+		bytes.resize(size);
+		int read = file.Read(bytes.data(), size);
+		bytes.resize(read > 0 ? read : 0);
+	}
+	file.Close();
 
-	bool ok = Read_Scenario_INI(ini);
-	return(ok);
+	if (bytes.empty()) {
+		return(0);
+	}
+	DebugString("Load_Scenario_File - %s read from the file (%d bytes)\n", name, (int)bytes.size());
+
+	BufferStraw straw(bytes.data(), (int)bytes.size());
+	int result = ini.Load(straw, withdigest, false, file.File_Name());
+	if (result != 0) {
+		Scen->SourceFile.Assign(name, std::move(bytes));
+	}
+	return(result);
+}
+
+
+/// <summary>
+/// Fetches the side the local player is presented with: that of the country being played.
+/// </summary>
+/// <returns>Returns with the player's country's side, or the first side when it has none.</returns>
+SideType Side_For_Player(void)
+{
+	HousesType house = Scen->PlayerHouse;
+	if (house >= HOUSE_FIRST && house < HouseTypes.Count() && HouseTypes[house]->Side != SIDE_NONE) {
+		return(HouseTypes[house]->Side);
+	}
+	return(SIDE_FIRST);
 }
 
 
@@ -1428,11 +1649,16 @@ char const * Pick_Load_Background_Name(Point2D & pos)
 				}
 			}
 		}
-	} else {
-		player = Session.Players[player]->Player.House;
+	} else if (Session.PlayerHouse >= HOUSE_FIRST && Session.PlayerHouse < HouseTypes.Count()) {
+		player = HouseTypes[Session.PlayerHouse]->Side;
 	}
 
-	int choice = (player << 1) + Random_Pick(0, 1);
+	// Only two sides have loading art, so any other side is shown the first side's.
+	if (player < 0 || player > 1) {
+		player = 0;
+	}
+
+	int choice = (player << 1) + Sim_Random_Pick(0, 1);
 
 	if (VisibleRect.Width == 640) {
 		if (VisibleRect.Height == 480) {
@@ -1490,20 +1716,13 @@ char const * Pick_Load_Background_Name(Point2D & pos)
 
 /// <summary>
 /// Performs the multiplayer adjustments that must wait for the map.
-/// Surplus computer players are removed, each side's starting units and any random crates
-/// are placed, and everyone is allied with the special house. None of this can be done
-/// until every object in the scenario has been read, so it is left until the very end.
+/// Each side's starting units and any random crates are placed, and everyone is allied
+/// with the special house. None of this can be done until every object in the scenario
+/// has been read, so it is left until the very end.
 /// </summary>
 /// <param name="official">Is this one of the maps that shipped with the game?</param>
 void Multiplayer_Last_Minute_Fixups(bool official)
 {
-	/*
-	**	If Ghosts are disabled and we're not editing, remove computer players
-	**	(Must be done after all objects are read in from the INI)
-	*/
-	if ((Session.Options.AIPlayers + Session.Players.Count() < Rule->MaxPlayers) && !Debug_Map) {
-		Remove_AI_Players();
-	}
 	Call_Back();
 
 	/*
@@ -1549,7 +1768,7 @@ void Multiplayer_Last_Minute_Fixups(bool official)
 			Houses[i]->PickEnemyTimer = Rule->AIHateDelays[Houses[i]->Difficulty];
 
 			int available_money = Houses[i]->Available_Money();
-			Houses[i]->Refund_Money((int)((Rule->MultiplayerAICreditMultipliers[Houses[i]->Difficulty] / 100.0) * available_money));
+			Houses[i]->Refund_Money((int)((Rule->MultiplayerAICreditMultipliers[Houses[i]->Difficulty] / 100.0) * available_money), INCOME_STARTING_MULTIPLIER);
 		}
 
 		if (Houses[i]->Class->IsMultiplayPassive) {
@@ -1575,7 +1794,7 @@ void Multiplayer_Last_Minute_Fixups(bool official)
 /// </summary>
 /// <param name="is_mapgen">Is the scenario built by the random map generator?</param>
 /// <returns>bool; Was the scenario read successfully?</returns>
-bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
+ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 {
 	char buffer[32];
 
@@ -1584,9 +1803,14 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	DebugString("Clearing old scenario\n");
 	Clear_Scenario();
 
+	// A generated map has no file to hold.
+	if (is_mapgen) {
+		Scen->SourceFile.Clear();
+	}
+
 	if (Session.Type == GAME_NORMAL) {
-		Scen->Difficulty = (DiffType)Options.Difficulty;
-		Scen->CDifficulty = (DiffType)(DIFF_COUNT - 1 - Options.Difficulty);
+		Scen->Difficulty = Session.CampaignDifficulty;
+		Scen->CDifficulty = Session.CampaignCDifficulty;
 		Scen->Special.IsFogOfWar = false;
 		Special.IsFogOfWar = false;
 	} else {
@@ -1596,17 +1820,22 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 		Special.IsFogOfWar = Session.Options.FogOfWar;
 	}
 
+	// Outside the branch above because a campaign obeys the launch file too. A scenario
+	// can still overrule it through [SpecialFlags].
+	Scen->Special.IsScrapMetal = Session.Options.ScrapMetal;
+	Special.IsScrapMetal = Session.Options.ScrapMetal;
+
 	char const * const BASIC = "Basic";
 	Scen->InitTime = ini.Get_Int(BASIC, "InitTime", 10000);
-	bool official = ini.Get_Bool(BASIC, "Official", false); /// read here, but never consulted
-	official = official; /// suppresses the unused variable warning
+	bool official = ini.Get_Bool(BASIC, "Official", false);
 
 	if (Session.Type == GAME_NORMAL) {
 		Disable_Addon(ADDON_ANY);
 		Scen->RequiredAddOn = (AddonType)ini.Get_Int(BASIC, "RequiredAddOn", ADDON_BASE_GAME);
 		Set_Required_Addon(Scen->RequiredAddOn);
 		if (!Addon_Installed(Scen->RequiredAddOn)) {
-			return(false);
+			ScenarioInit--;
+			return(ScenarioState::NotRead);
 		}
 		Enable_Addon(Scen->RequiredAddOn);
 	} else {
@@ -1634,27 +1863,39 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**
 	*/
 	DebugString("Initializing Theater\n");
-	Scen->Theater = ini.Get_TheaterType("Map", "Theater", THEATER_TEMPERATE);
+	Scen->Theater = ini.Get_TheaterType("Map", "Theater", THEATER_FIRST);
 	Init_Theater(Scen->Theater);
 
 	Session.Update_Progress(30);
 
-	/*
-	**
-	*/
+	// Clearing the scenario emptied the countries, and the rules are read only after the
+	// side's archives are mounted, so the roster is rebuilt before the side is chosen.
+	Prepare_Side_Roster();
+
 	if (Session.Type == GAME_NORMAL) {
 		ini.Get_String(BASIC, "Player", "GDI", buffer, sizeof(buffer));
-		Scen->IsGDI = strcmpi(buffer, "GDI") == 0;
-		Scen->SpeechSide = Scen->IsGDI == true ? SIDE_GDI : SIDE_NOD;
+		HousesType player = HouseTypeClass::From_Name(buffer);
+		Scen->PlayerHouse = player != HOUSE_NONE ? player : HOUSE_FIRST;
 	} else {
-		Scen->IsGDI = Session.PlayerIsGDI;
-		Scen->SpeechSide = Session.PlayerIsGDI == false ? SIDE_NOD : SIDE_GDI;
+		Scen->PlayerHouse = Session.PlayerHouse;
 	}
 
+	SideType playerside = Side_For_Player();
 	DebugString("Calling Prep_For_Side()\n");
-	if (!Prep_For_Side(Scen->IsGDI == true ? SIDE_GDI : SIDE_NOD)) {
-		return(false);
+	if (Prep_For_Side_Or_First(playerside) == SIDE_NONE) {
+		ScenarioInit--;
+		return(ScenarioState::NotRead);
 	}
+	Scen->PlayerSide = playerside;
+
+	// A launch file's loading picture is kept with the scenario for a restart or a resume.
+	if (Session.LoadScreen[0] != '\0') {
+		strncpy(Scen->LoadScreen, Session.LoadScreen, sizeof(Scen->LoadScreen));
+		Scen->LoadScreen[ARRAY_SIZE(Scen->LoadScreen) - 1] = '\0';
+		Scen->LoadScreenX = Session.LoadScreenX;
+		Scen->LoadScreenY = Session.LoadScreenY;
+	}
+	Scen->SpeechSide = playerside;
 
 	/*
 	**
@@ -1675,8 +1916,10 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**
 	*/
 	DebugString("Calling Prep_Speech_For_Side()\n");
-	if (!Prep_Speech_For_Side(Scen->SpeechSide)) {
-		return(false);
+	Scen->SpeechSide = Prep_Speech_For_Side_Or_First(Scen->SpeechSide);
+	if (Scen->SpeechSide == SIDE_NONE) {
+		ScenarioInit--;
+		return(ScenarioState::NotRead);
 	}
 
 	/*
@@ -1692,6 +1935,7 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	DebugString("Calling Rule->Addition() with scenario overrides\n");
 	Rule->Addition(ini);
 	DebugString("Finished Rule->Addition() with scenario overrides\n");
+	TutorialText.Read_Overrides(ini);
 	Session.Update_Progress(45);
 
 	/*
@@ -1720,7 +1964,8 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**
 	*/
 	if (Scen->Read_INI(ini) == false) {
-		return(false);
+		ScenarioInit--;
+		return(ScenarioState::NotRead);
 	}
 
 	Session.Update_Progress(58);
@@ -1734,6 +1979,17 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	Special.Apply_To_Game();
 
 	Call_Back();
+
+	/*
+	**	Read the Waypoint entries.
+	*/
+	Scen->Read_Waypoints(ini);
+
+	// Owners are resolved as objects are read, so start positions are settled ahead of them.
+	if (Session.Type != GAME_NORMAL && !is_mapgen && !Debug_Map) {
+		Assign_Start_Positions(official);
+		Read_Spawn_Houses(ini);
+	}
 
 	/*
 	**	Read in the team-type data. The team types must be created before any
@@ -1782,7 +2038,10 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**	Read in the map control values. This includes dimensions
 	**	as well as theater information.
 	*/
-	Map.Read_INI(ini);
+	if (!Map.Read_INI(ini)) {
+		ScenarioInit--;
+		return(ScenarioState::TerrainDamaged);
+	}
 	Call_Back();
 
 	/*
@@ -1810,6 +2069,7 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	Map.Reset_Iterator();
 	CellClass * cptr = Map.Iterate();
 	while (cptr) {
+		cptr->Remove_Steep_Slope_Tiberium();
 		cptr->Recalc_Attributes();
 		cptr = Map.Iterate();
 	}
@@ -1879,15 +2139,22 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	*/
 	CCINIClass mini;
 	CCFileClass cfile;
+	bool rules_reread = false;
 
 	if (Session.Type == GAME_NORMAL) {
 		_splitpath(Scen->ScenarioName, NULL, NULL, buffer, NULL);
 		strcat(buffer, ".INI");
 		cfile.Set_Name(buffer);
 
-		if (cfile.Is_Available() == true) {
+		// When this is the scenario file itself, a restart must apply what the launch applied.
+		if (Scen->SourceFile.Matches(buffer)) {
+			Load_Held_Scenario_File(mini, buffer, false);
+			Rule->Addition(mini);
+			rules_reread = true;
+		} else if (cfile.Is_Available() == true) {
 			mini.Load(cfile, false);
 			Rule->Addition(mini);
+			rules_reread = true;
 		}
 
 		cfile.Close();
@@ -1924,8 +2191,17 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 			if (cfile.Is_Available() == true) {
 				mini.Load(cfile, false);
 				Rule->Addition(mini);
+				rules_reread = true;
 			}
 		}
+	}
+
+	// These rereads come after the map loaded the types' art, so a type they created or whose
+	// art they released loads it again.
+	if (rules_reread) {
+		OverlayTypeClass::Load_Uncached_Art(Scen->Theater);
+		BuildingTypeClass::Load_Uncached_Art(Scen->Theater);
+		AnimTypeClass::Init(Scen->Theater);
 	}
 
 	Session.Update_Progress(82);
@@ -1945,7 +2221,6 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 
 	/*
 	**	Multi-player last-minute fixups:
-	**	- If computer players are disabled, remove all computer-owned houses
 	**	- If bases are disabled, create the scenario dynamically
 	**	- Remove any flag spot overlays lying around
 	**	- If capture-the-flag is enabled, assign flags to cells.
@@ -1986,11 +2261,21 @@ bool Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 		Map.Init_Fog_System();
 	}
 
+	for (int index = 0; index < Houses.Count(); index++) {
+		if (Houses[index]->IsObserver) {
+			Map.Reveal_The_Map(Houses[index], true);
+		}
+	}
+
+	if (Session.Type != GAME_NORMAL && PlayerPtr->IsObserver) {
+		PlayerPtr->Become_ObiWan();
+	}
+
 	RadarEventClass::Clear();
 
 	Map.Complete_Radar_Refresh();
 
-	return(true);
+	return(ScenarioState::Ok);
 }
 
 
@@ -2065,6 +2350,136 @@ void Write_Scenario_INI(char const * fname, bool mplayer)
 }
 
 
+/// <summary>
+/// Fetches the node describing one seat of the match. The player list is in each machine's
+/// own order, so a seat is found by the house it was assigned, not by position.
+/// </summary>
+/// <returns>The node describing that seat, or NULL if the match does not hold it.</returns>
+static NodeNameType * Seated_Node(int seat)
+{
+	for (int i = 0; i < Session.Players.Count(); i++) {
+		if (Session.Players[i]->Player.ID == seat) {
+			return(Session.Players[i]);
+		}
+	}
+
+	for (int i = 0; i < Session.Computers.Count(); i++) {
+		if (Session.Computers[i]->Player.ID == seat) {
+			return(Session.Computers[i]);
+		}
+	}
+
+	return(NULL);
+}
+
+
+/// <summary>
+/// Returns the colors a drawn color is picked from: the eight menu colors not taken; when all
+/// eight are taken, every other color not taken; and when every color is taken, all of them.
+/// </summary>
+static std::vector<int> Open_Colors(std::vector<bool> const & taken)
+{
+	int const colors = int(taken.size());
+	std::vector<int> open;
+	for (int choice = 0; choice < MAX_MPLAYER_COLORS; choice++) {
+		int const color = Session.Color_Choice(choice);
+		if (color < colors && !taken[color]) {
+			open.push_back(color);
+		}
+	}
+
+	if (open.empty()) {
+		for (int color = 0; color < colors; color++) {
+			if (!taken[color]) {
+				open.push_back(color);
+			}
+		}
+	}
+
+	if (open.empty()) {
+		for (int color = 0; color < colors; color++) {
+			open.push_back(color);
+		}
+	}
+	return(open);
+}
+
+
+/// <summary>
+/// Draws the country and color of each player of a new skirmish or multiplayer match who left
+/// them to the game, and gives Session.Computers one entry per computer player. A drawn country
+/// has Multiplay=yes, and a drawn color is one Open_Colors returns; a color a player gives is
+/// kept, even when another player gives it too. The draws use the scenario's random numbers in
+/// house order, so machines that share the seed draw the same values. For a launch or a capture
+/// with listed seats, the session also takes the local player's country and color. Call it after
+/// Init_Random and before anything reads a player's country or color.
+/// </summary>
+void Draw_Player_Choices(void)
+{
+	// A menu match gives only the number of computer players, so earlier entries are replaced.
+	if (Session.LocalPlayer == -1) {
+		Clear_Vector(&Session.Computers);
+	}
+	while (Session.Computers.Count() < Session.Options.AIPlayers) {
+		NodeNameType * node = new NodeNameType;
+		node->Player.House = -1;
+		node->Player.Color = -1;
+		Session.Computers.Add(node);
+	}
+
+	std::vector<int> countries;
+	for (int country = HOUSE_FIRST; country < HouseTypes.Count(); country++) {
+		if (HouseTypes[country]->IsMultiplay) {
+			countries.push_back(country);
+		}
+	}
+	if (countries.empty()) {
+		countries.push_back(HOUSE_FIRST);
+	}
+
+	std::vector<NodeNameType *> players = Session.Humans_In_House_Order();
+	int const humans = int(players.size());
+	for (int index = 0; index < Session.Options.AIPlayers; index++) {
+		players.push_back(Session.Computers[index]);
+	}
+
+	std::vector<bool> taken(std::max(Session.Color_Count(), 0), false);
+	for (NodeNameType const * node : players) {
+		if (node->Player.Color >= 0 && node->Player.Color < int(taken.size())) {
+			taken[node->Player.Color] = true;
+		}
+	}
+
+	for (int position = 0; position < int(players.size()); position++) {
+		NodeNameType * node = players[position];
+
+		bool const draw_country = node->Player.House == -1;
+		if (draw_country) {
+			node->Player.House = countries[Random_Pick(0, int(countries.size()) - 1)];
+		}
+
+		bool const draw_color = node->Player.Color == -1 && !taken.empty();
+		if (draw_color) {
+			std::vector<int> const open = Open_Colors(taken);
+			node->Player.Color = open[Random_Pick(0, int(open.size()) - 1)];
+			taken[node->Player.Color] = true;
+		}
+
+		DebugString("[Players] Player %d, %s%s%s: country %d %s (%s), color %d (%s)\n", position,
+			position < humans ? "human" : "computer", node->Name[0] != '\0' ? " " : "", node->Name,
+			node->Player.House, HouseTypes[node->Player.House]->Name(), draw_country ? "drawn" : "given",
+			node->Player.Color, draw_color ? "drawn" : "given");
+	}
+
+	if (Session.LocalPlayer != -1 && humans > 0) {
+		NodeNameType const * local = Session.Players[0];
+		Session.House = local->Player.House;
+		Session.ColorIdx = local->Player.Color;
+		Session.PrefColor = Session.ColorIdx;
+	}
+}
+
+
 /***********************************************************************************************
  * Assign_Houses -- Assigns multiplayer houses to various players                              *
  *                                                                                             *
@@ -2091,56 +2506,11 @@ void Write_Scenario_INI(char const * fname, bool mplayer)
 void Assign_Houses(void)
 {
 	int i;
-	HousesType pref_house;
-
-	//------------------------------------------------------------------------
-	// Initialize
-	//------------------------------------------------------------------------
-	bool color_used[64];
-	for (i = 0; i < ARRAY_SIZE(color_used); i++) {
-		color_used[i] = false;
-	}
-
-	bool assigned[MAX_PLAYERS];
-	for (i = 0; i < MAX_PLAYERS; i++) {
-		assigned[i] = false;
-	}
 
 //	DebugString( "Assign_Houses()\n" );
-	//------------------------------------------------------------------------
-	// Assign each player in 'Players' to a multiplayer house.  Players will
-	// be sorted by their chosen color value (this value must be unique among
-	// all the players).
-	//------------------------------------------------------------------------
-	for (i = 0; i < Session.Players.Count(); i++) {
+	// Each human player gets the next house, in the order every machine shares.
+	for (NodeNameType * player : Session.Humans_In_House_Order()) {
 
-		//.....................................................................
-		// Find the player with the lowest color index
-		//.....................................................................
-		int index = -1;
-		int lowest_color = -1;
-		for (int j = 0; j < Session.Players.Count(); j++) {
-			//..................................................................
-			// If we've already assigned this house, skip it.
-			//..................................................................
-			if (!assigned[j] && (lowest_color == -1 || Session.Players[j]->Player.Color < lowest_color)) {
-				lowest_color = Session.Players[j]->Player.Color;
-				index = j;
-			}
-		}
-		assigned[index] = true;
-
-		NodeNameType * player = Session.Players[index];
-
-		//.....................................................................
-		// Mark this player as having been assigned.
-		//.....................................................................
-		color_used[player->Player.Color] = true;
-
-		/*
-		**	Assign the lowest-color'd player to the next available slot in the
-		**	HouseClass array.
-		*/
 		HouseClass * housep = new HouseClass(HouseTypes[player->Player.House]);
 
 		housep->IniName = player->Name;
@@ -2150,7 +2520,7 @@ void Assign_Houses(void)
 		housep->Scheme = Session.Color_Index_To_Scheme(player->Player.Color);
 		housep->Initialize_Radar_Color();
 
-		if (index == 0) {
+		if (player == Session.Players[0]) {
 			PlayerPtr = housep;
 			PlayerPtr->IsPlayerControl = true;
 		}
@@ -2163,6 +2533,13 @@ void Assign_Houses(void)
 
 		housep->Assign_Handicap(DIFF_NORMAL);
 
+		housep->SpawnWaypoint = player->Player.SpawnChoice;
+
+		if (player->Player.IsObserver) {
+			housep->IsObserver = true;
+			housep->IsDefeated = true;
+		}
+
 		//.....................................................................
 		// Record where we placed this player
 		//.....................................................................
@@ -2171,34 +2548,34 @@ void Assign_Houses(void)
 //		DebugString( "Assigned ID of %i to %s\n", house, player->Name );
 	}
 
+	// With nobody playing, only the computer's last enemy falling can end the match.
+	Session.AIOnly = true;
+	for (i = 0; i < Session.Players.Count(); i++) {
+		if (!Session.Players[i]->Player.IsObserver) {
+			Session.AIOnly = false;
+		}
+	}
+
 	//------------------------------------------------------------------------
 	// Now assign computer players to the remaining houses.
 	//------------------------------------------------------------------------
-	for (i = Session.Players.Count(); i < Session.Players.Count() + Session.Options.AIPlayers; i++) {
-		pref_house = (HousesType)Random_Pick(0, 1);
-
-		// Pick a color for this house; keep looping until we find one.
-		int color = -1;
-		for (;;) {
-			color = Random_Pick(0, 7);
-			if (color_used[color] == false) {
-				break;
-			}
-		}
-		color_used[color] = true;
+	for (i = 0; i < Session.Options.AIPlayers; i++) {
+		NodeNameType * seat = Session.Computers[i];
+		HousesType const house = (HousesType)seat->Player.House;
+		int const color = seat->Player.Color;
 
 		/*
 		**	Set up the house
 		*/
-		HouseClass * housep = new HouseClass(HouseTypes[pref_house]);
+		HouseClass * housep = new HouseClass(HouseTypes[house]);
 
 		housep->Control.TechLevel = BuildLevel;
 		housep->IsHuman = false;
 
-		housep->Init_Data(color, pref_house, Session.Options.Credits);
+		housep->Init_Data(color, house, Session.Options.Credits);
 		housep->Scheme = Session.Color_Index_To_Scheme(color);
 		housep->Initialize_Radar_Color();
-		housep->IniName = Fetch_String(TXT_COMPUTER);
+		housep->IniName = (seat->Name[0] != '\0') ? seat->Name : Fetch_String(TXT_COMPUTER);
 
 		if (Session.Type != GAME_NORMAL) {
 			housep->IQ = Rule->MaxIQ;
@@ -2208,7 +2585,33 @@ void Assign_Houses(void)
 		if (Session.Players.Count() > 1 && Rule->IsCompEasyBonus && difficulty > DIFF_EASY) {
 			difficulty = (DiffType)(difficulty - 1);
 		}
+		if (seat->Player.Handicap >= 0) {
+			difficulty = (DiffType)seat->Player.Handicap;
+		}
 		housep->Assign_Handicap(difficulty);
+
+		housep->SpawnWaypoint = seat->Player.SpawnChoice;
+		seat->Player.ID = housep->HeapID;
+	}
+
+	// A seat's mask names other seats, not the houses they became. An observer takes no side.
+	int seated = Session.Players.Count() + Session.Computers.Count();
+	for (int seatnum = 0; seatnum < seated; seatnum++) {
+		NodeNameType * node = Seated_Node(seatnum);
+		if (node == NULL || node->Player.AlliesMask == 0 || node->Player.IsObserver) {
+			continue;
+		}
+
+		for (int target = 0; target < seated; target++) {
+			if (target == seatnum || (node->Player.AlliesMask & (1u << target)) == 0) {
+				continue;
+			}
+
+			NodeNameType * other = Seated_Node(target);
+			if (other != NULL && !other->Player.IsObserver) {
+				Houses[node->Player.ID]->Make_Ally(Houses[other->Player.ID]);
+			}
+		}
 	}
 
 	HouseClass * neutral_house = new HouseClass(HouseTypes[HouseTypeClass::From_Name("Neutral")]);
@@ -2221,30 +2624,67 @@ void Assign_Houses(void)
 }
 
 
-/***********************************************************************************************
- * Remove_AI_Players -- Removes the computer AI houses & their units                           *
- *                                                                                             *
- * INPUT:                                                                                      *
- *      none.                                                                                  *
- *                                                                                             *
- * OUTPUT:                                                                                     *
- *      none.                                                                                  *
- *                                                                                             *
- * WARNINGS:                                                                                   *
- *      none.                                                                                  *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   06/09/1995 BRR : Created.                                                                 *
- *=============================================================================================*/
-static void Remove_AI_Players(void)
+/// <summary>
+/// Makes up a shortfall of starting locations with open ground, since a map need not declare
+/// a start position for everybody playing.
+/// </summary>
+/// <param name="waypts">The list of starting locations to append to.</param>
+/// <param name="usable">How many of the locations may actually be started from; raised as
+/// spots are appended.</param>
+/// <param name="wanted">How many are needed.</param>
+static void Append_Open_Start_Positions(DynamicVectorClass<Cell> & waypts, int & usable, int wanted)
 {
-	for (int i = 0; i < Houses.Count(); i++) {
-		int aicount = 0;
-		HouseClass * housep = Houses[i];
-		if (housep->IsHuman == false && !housep->Class->IsMultiplayPassive) {
-			aicount++;
-			if (aicount > Session.Options.AIPlayers) {
-				housep->Clobber_All();
+	if (usable >= wanted) {
+		return;
+	}
+
+	DebugString("Multiplayer start waypoint deficiency - looking for more start positions\n");
+
+	while (usable < wanted) {
+		Cell trycell = Cell(Map.MapRect.X + Random_Pick(10, Map.MapRect.Width - 10), Map.MapRect.Y + 10 + Random_Pick(0, Map.MapRect.Height - 10));
+
+		trycell = Map.Nearby_Location(trycell, SPEED_TRACK, -1, MZONE_NORMAL, false, Point2D(8, 8));
+		if (trycell != CELL_NONE) {
+			waypts.Add(trycell);
+			usable++;
+			DebugString("Random multiplayer start waypoint added at cell %d,%d\n", trycell.X, trycell.Y);
+		}
+	}
+}
+
+
+/// <summary>
+/// Allies the house with whoever the section names: a spawn house, or every playing house
+/// of a country. One way, as a campaign house record is.
+/// </summary>
+static void Read_Spawn_House_Allies(CCINIClass const & ini, char const * hname, HouseClass * housep)
+{
+	char buffer[128];
+	if (ini.Get_String(hname, "Allies", "", buffer, sizeof(buffer)) == 0) {
+		return;
+	}
+
+	for (char * name = strtok(buffer, ","); name != nullptr; name = strtok(nullptr, ",")) {
+		name = strtrim(name);
+
+		int spawn_waypoint = Spawn_House_Waypoint(name);
+		if (spawn_waypoint != -1) {
+			HouseClass * ally = House_At(spawn_waypoint);
+			if (ally != nullptr && ally != housep) {
+				housep->Make_Ally(ally);
+			}
+			continue;
+		}
+
+		HousesType country = HouseTypeClass::From_Name(name);
+		if (country == HOUSE_NONE) {
+			DebugString("[%s] Allies names %s, which is neither a country nor a spawn house\n", hname, name);
+			continue;
+		}
+		for (int index = 0; index < Houses.Count(); index++) {
+			HouseClass * ally = Houses[index];
+			if (ally != housep && !ally->IsObserver && ally->Class->House == country) {
+				housep->Make_Ally(ally);
 			}
 		}
 	}
@@ -2252,63 +2692,156 @@ static void Remove_AI_Players(void)
 
 
 /// <summary>
-/// Fetches the starting locations available to a multiplayer game.
-/// The scenario's own waypoints are preferred, but a map that does not supply enough of
-/// them for everyone playing has the shortfall made up with random spots on open ground.
+/// Reads what a scenario wrote for each held start position: the base plan the computer
+/// follows when the scenario asks for it, and the alliances the house starts with.
+/// </summary>
+static void Read_Spawn_Houses(CCINIClass const & ini)
+{
+	for (int spawn_waypoint = 0; spawn_waypoint < SPAWN_HOUSE_COUNT; spawn_waypoint++) {
+		char const * section = Spawn_House_Name(spawn_waypoint);
+		HouseClass * housep = House_At(spawn_waypoint);
+		if (housep == nullptr || !ini.Section_Present(section)) {
+			continue;
+		}
+
+		if (Scen->IsMPAIBaseNodes) {
+			housep->Base.Read_INI(ini, section);
+			housep->Base.House = housep;
+			DebugString("House %s at waypoint %d follows the [%s] base plan (%d nodes)\n", (char const *)housep->IniName, spawn_waypoint, section, housep->Base.Nodes.Count());
+		}
+
+		Read_Spawn_House_Allies(ini, section, housep);
+	}
+}
+
+
+/// <summary>
+/// Settles which numbered start position each playing house holds, from the waypoints the map
+/// declares. A house that named a position keeps it while it is free; the rest draw, the first
+/// at random and each after it the position furthest from those already held. A house left
+/// over when the positions run out holds none until the loaded map can offer open ground.
 /// </summary>
 /// <param name="official">Is this one of the maps that shipped with the game?</param>
-/// <returns>Returns with the list of cells that players may be started from.</returns>
-static DynamicVectorClass<Cell> Build_Start_Waypoint_List(bool official)
+/// <remarks>Calling this again leaves every house that already holds a position alone.</remarks>
+static void Assign_Start_Positions(bool official)
 {
-	DynamicVectorClass<Cell> waypts;
+	static_assert(SPAWN_HOUSE_COUNT == MAX_PLAYERS, "a spawn house names a multiplayer start position");
 
-	int num_waypts = 0;
-	for (int i = 0; i < 8; i++) {
-		if (Scen->Is_Valid_Waypoint(i)) {
-			num_waypts++;
+	/*
+	 * Only a playing house holds a position, whatever a launch file wrote for a spectator's seat.
+	 */
+	int playing = 0;
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * housep = Houses[index];
+		if (housep->IsObserver || housep->Class->IsMultiplayPassive) {
+			housep->SpawnWaypoint = -1;
 		} else {
-			break;
+			playing++;
 		}
 	}
 
 	/*
-	**	Calculate the number of waypoints (as a minimum) that will be lifted from the
-	**	mission file. Bias this number so that only the first 4 waypoints are used
-	**	if there are 4 or fewer players. Unofficial maps will pick from all the
-	**	available waypoints.
-	*/
-	int look_for = std::max(num_waypts, Session.Players.Count()+Session.Options.AIPlayers);
-	if (!official) {
-		look_for = 8;
+	 * A seat that named a position by number makes every declared waypoint eligible. Otherwise
+	 * an official map is trusted to have placed waypoint 0 onward for as many as play, and
+	 * nothing past that run is drawn from; any other map offers every waypoint it placed.
+	 */
+	bool choices = false;
+	for (int i = 0; i < Session.Players.Count(); i++) {
+		if (!Session.Players[i]->Player.IsObserver && Session.Players[i]->Player.SpawnChoice >= 0) {
+			choices = true;
+		}
 	}
-
-	for (int waycount = 0; waycount < look_for; waycount++) {
-		if (Scen->Is_Valid_Waypoint(waycount)) {
-			waypts.Add(Scen->Get_Waypoint_Cell(waycount));
-			DebugString("Multiplayer start waypoint found at cell %d,%d\n", Scen->Get_Waypoint_Cell(waycount).X, Scen->Get_Waypoint_Cell(waycount).Y);
+	for (int i = 0; i < Session.Computers.Count(); i++) {
+		if (!Session.Computers[i]->Player.IsObserver && Session.Computers[i]->Player.SpawnChoice >= 0) {
+			choices = true;
 		}
 	}
 
+	int look_for = MAX_PLAYERS;
+	if (official && !choices) {
+		int placed = 0;
+		while (placed < MAX_PLAYERS && Scen->Is_Valid_Waypoint(placed)) {
+			placed++;
+		}
+		look_for = std::max(placed, playing);
+	}
+
+	bool open[MAX_PLAYERS];
+	bool held[MAX_PLAYERS];
+	for (int spot = 0; spot < MAX_PLAYERS; spot++) {
+		open[spot] = spot < look_for && Scen->Is_Valid_Waypoint(spot);
+		held[spot] = false;
+	}
+
 	/*
-	**	If there are insufficient waypoints to account for all players, then randomly assign
-	**	starting points until there is enough.
-	*/
-	int deficiency = look_for - waypts.Count();
-	if (deficiency > 0) {
-		DebugString("Multiplayer start waypoint deficiency - looking for more start positions\n");
+	 * A house that named a position holds it before anybody draws. When two name the same one,
+	 * the first keeps it and the other draws as though it had named none.
+	 */
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * housep = Houses[index];
+		int spot = housep->SpawnWaypoint;
+		if (spot < 0) {
+			continue;
+		}
+		if (spot < MAX_PLAYERS && open[spot]) {
+			open[spot] = false;
+			held[spot] = true;
+		} else {
+			housep->SpawnWaypoint = -1;
+		}
+	}
 
-		while (waypts.Count() < look_for) {
-			Cell trycell = Cell(Map.MapRect.X + Random_Pick(10, Map.MapRect.Width - 10), Map.MapRect.Y + 10 + Random_Pick(0, Map.MapRect.Height - 10));
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * housep = Houses[index];
+		if (housep->IsObserver || housep->Class->IsMultiplayPassive || housep->SpawnWaypoint >= 0) {
+			continue;
+		}
 
-			trycell = Map.Nearby_Location(trycell, SPEED_TRACK, -1, MZONE_NORMAL, false, Point2D(8, 8));
-			if (trycell != CELL_NONE) {
-				waypts.Add(trycell);
-				DebugString("Random multiplayer start waypoint added at cell %d,%d\n", trycell.X, trycell.Y);
+		bool anyone = false;
+		for (int spot = 0; spot < MAX_PLAYERS; spot++) {
+			anyone = anyone || held[spot];
+		}
+
+		int best = -1;
+		if (!anyone) {
+			int candidates[MAX_PLAYERS];
+			int count = 0;
+			for (int spot = 0; spot < MAX_PLAYERS; spot++) {
+				if (open[spot]) {
+					candidates[count++] = spot;
+				}
+			}
+			if (count > 0) {
+				best = candidates[Random_Pick(0, count - 1)];
+			}
+		} else {
+			int bestvalue = 0;
+			for (int spot = 0; spot < MAX_PLAYERS; spot++) {
+				if (!open[spot]) {
+					continue;
+				}
+				int score = 0;
+				for (int other = 0; other < MAX_PLAYERS; other++) {
+					if (held[other]) {
+						score += Distance(Scen->Get_Waypoint_Cell(spot), Scen->Get_Waypoint_Cell(other));
+					}
+				}
+				if (best == -1 || score > bestvalue) {
+					bestvalue = score;
+					best = spot;
+				}
 			}
 		}
-	}
 
-	return(waypts);
+		if (best == -1) {
+			break;
+		}
+
+		housep->SpawnWaypoint = best;
+		open[best] = false;
+		held[best] = true;
+		DebugString("House %s starts at waypoint %d\n", (char const *)housep->IniName, best);
+	}
 }
 
 
@@ -2335,11 +2868,14 @@ static DynamicVectorClass<Cell> Build_Start_Waypoint_List(bool official)
  *=============================================================================================*/
 static void Create_Units(bool official)
 {
+	// Keep the cells within two of the start clear so the base unit can deploy in place.
+	constexpr int MIN_PLACEMENT_DISTANCE = 3;
+	constexpr int MAX_PLACEMENT_DISTANCE = 32;
+
 	Cell centroid;			// centroid of this house's stuff
-	DynamicVectorClass <TechnoClass*> deployed_list;
 	int unit_count = Session.Options.UnitCount;
 
-	if (Session.Options.Bases) {
+	if (Session.Options.Bases && Rule->BaseUnit.Count() > 0) {
 		unit_count--;
 	}
 
@@ -2351,7 +2887,7 @@ static void Create_Units(bool official)
 	for (int u = 0; u < UnitTypes.Count(); u++) {
 		UnitTypeClass * utype = UnitTypes[u];
 		if (utype->IsAllowedToStartInMultiplayer) {
-			if (utype->Fetch_ID() != Rule->BaseUnit->Fetch_ID()) {
+			if (!Rule->BaseUnit.Is_In_List(utype)) {
 				total_cost += utype->Raw_Cost();
 				total_objs++;
 			}
@@ -2366,27 +2902,34 @@ static void Create_Units(bool official)
 		}
 	}
 
-	int average_cost = total_cost / total_objs;
+	int average_cost = total_objs > 0 ? total_cost / total_objs : 0;
 	int max_value = unit_count * average_cost;
 
+	Assign_Start_Positions(official);
+
 	/*
-	**	Build a list of the valid waypoints. This normally shouldn't be
-	**	necessary because the scenario level designer should have assigned
-	**	valid locations to the first N waypoints, but just in case, this
-	**	loop verifies that.
-	*/
-	DynamicVectorClass<Cell> waypts = Build_Start_Waypoint_List(official);
-	bool taken[16];
-	for (int index = 0; index < ARRAY_SIZE(taken); index++) {
-		taken[index] = false;
+	 * A house the numbered positions could not hold starts on open ground, which needs the loaded
+	 * map and so could not be found any earlier. Such a house holds no numbered position.
+	 */
+	DynamicVectorClass<Cell> open_ground;
+	int usable = 0;
+	int wanted = 0;
+	for (int index = 0; index < Houses.Count(); index++) {
+		HouseClass * housep = Houses[index];
+		if (!housep->IsObserver && !housep->Class->IsMultiplayPassive && housep->SpawnWaypoint < 0) {
+			wanted++;
+		}
 	}
+	Append_Open_Start_Positions(open_ground, usable, wanted);
+	int next_open = 0;
+
+	DynamicVectorClass<Cell> homes;
 
 	/*
 	**	Loop through all houses.  Computer-controlled houses, with Session.Options.Bases
 	**	ON, are treated as though bases are OFF (since we have no base-building
 	**	AI logic.)
 	*/
-	int numtaken = 0;
 	for (HousesType house = HOUSE_FIRST; house < Houses.Count(); house++) {
 
 		/*
@@ -2394,7 +2937,7 @@ static void Create_Units(bool official)
 		*/
 		HouseClass * hptr = Houses[house];
 
-		if (hptr->Class->IsMultiplayPassive) continue;
+		if (hptr->Class->IsMultiplayPassive || hptr->IsObserver) continue;
 
 		DebugString("Generating units for house %d (%s)\n", (int)house, (char const *)hptr->Class->IniName);
 
@@ -2406,7 +2949,7 @@ static void Create_Units(bool official)
 			UnitTypeClass * utype = UnitTypes[unit];
 			if (utype->IsAllowedToStartInMultiplayer) {
 				if (utype->Level <= hptr->Control.TechLevel && (utype->Ownable & mask)) {
-					if (utype->Fetch_ID() != Rule->BaseUnit->Fetch_ID()) {
+					if (!Rule->BaseUnit.Is_In_List(utype)) {
 						units.Add(utype);
 					}
 				}
@@ -2423,66 +2966,12 @@ static void Create_Units(bool official)
 		}
 
 
-		/*
-		**	Pick the starting location for this house. The first house just picks
-		**	one of the valid locations at random. The other houses pick the furthest
-		**	wapoint from the existing houses.
-		*/
-		if (numtaken == 0) {
-			int pick = Random_Pick(0, waypts.Count() - 1);
-			centroid = waypts[pick];
-			taken[pick] = true;
-			numtaken++;
+		if (hptr->SpawnWaypoint >= 0) {
+			centroid = Scen->Get_Waypoint_Cell(hptr->SpawnWaypoint);
 		} else {
-
-			/*
-			**	Set all waypoints to have a score of zero in preparation for giving
-			**	a distance score to all waypoints.
-			*/
-			int score[26];
-			memset(score, '\0', sizeof(score));
-
-			/*
-			**	Scan through all waypoints and give a score as a value of the sum
-			**	of the distances from this waypoint to all taken waypoints.
-			*/
-			for (int index = 0; index < waypts.Count(); index++) {
-
-				/*
-				**	If this waypoint has not already been taken, then accumulate the
-				**	sum of the distance between this waypoint and all other taken
-				**	waypoints.
-				*/
-				if (!taken[index]) {
-					for (int trypoint = 0; trypoint < waypts.Count(); trypoint++) {
-
-						if (taken[trypoint]) {
-							score[index] += Distance(waypts[index], waypts[trypoint]);
-						}
-					}
-				}
-			}
-
-			/*
-			**	Now find the waypoint with the largest score. This waypoint is the one
-			**	that is furthest from all other taken waypoints.
-			*/
-			int best = 0;
-			int bestvalue = 0;
-			for (int searchindex = 0; searchindex < waypts.Count(); searchindex++) {
-				if (score[searchindex] > bestvalue || bestvalue == 0) {
-					bestvalue = score[searchindex];
-					best = searchindex;
-				}
-			}
-
-			/*
-			**	Assign this best position to the house.
-			*/
-			centroid = waypts[best];
-			taken[best] = true;
-			numtaken++;
+			centroid = open_ground[next_open++];
 		}
+		homes.Add(centroid);
 
 		/*
 		**	Assign the center of this house to the waypoint location.
@@ -2501,8 +2990,9 @@ static void Create_Units(bool official)
 			**	- Attach a flag to it for capture-the-flag mode
 			*/
 //			scaleval = 1;
-			TechnoClass * obj = new UnitClass(Rule->BaseUnit, hptr);
-			if (!obj->Unlimbo(Coord(centroid))) {
+			UnitTypeClass const * baseunit = hptr->Get_Preferred(Rule->BaseUnit);
+			TechnoClass * obj = baseunit != NULL ? new UnitClass(baseunit, hptr) : NULL;
+			if (obj != NULL && !obj->Unlimbo(Coord(centroid))) {
 				if (!Scan_Place_Object(obj, centroid)) {
 					delete obj;
 					obj = NULL;
@@ -2513,6 +3003,9 @@ static void Create_Units(bool official)
 				hptr->FlagLocation = NULL;
 				if (Scen->Special.IsCaptureTheFlag) {
 					hptr->Flag_Attach((UnitClass *)obj, true);
+				}
+				if (Session.Options.AutoDeployMCV) {
+					obj->Set_Mission(MISSION_UNLOAD);
 				}
 			}
 		} else {
@@ -2533,7 +3026,6 @@ static void Create_Units(bool official)
 		}
 
 		int deployed_value = 0;
-		deployed_list.Clear();
 
 		/*
 		**	Place objects; loop through all unit in this category
@@ -2548,6 +3040,11 @@ static void Create_Units(bool official)
 				tech = infantry[Random_Pick(0, infantry.Count() - 1)];
 			}
 
+			if (tech == NULL) {
+				DebugString("House %s has nothing left to draw\n", (char const *)hptr->Class->IniName);
+				break;
+			}
+
 			/*
 			 * Create units (Note: Unlimbo calls Enter_Idle_Mode(), which
 			 * assigns the unit to HUNT; we must use Set_Mission() to override
@@ -2556,16 +3053,15 @@ static void Create_Units(bool official)
 			ObjectClass * obj = tech->Create_One_Of(hptr);
 			TechnoClass * tobj = Dynamic_Cast<TechnoClass *>(obj);
 
-			if (!Scan_Place_Object(obj, centroid)) {
+			if (!Scan_Place_Object(obj, centroid, MIN_PLACEMENT_DISTANCE, MAX_PLACEMENT_DISTANCE)) {
 				delete obj;
 			} else {
 				DebugString("House %s deployed object %s\n", (char const *)hptr->Class->IniName, (char const *)tech->IniName);
 
 				deployed_value += tech->Raw_Cost();
-				deployed_list.Add(tobj);
 
 				if (Scen->Special.IsInitialVeteran) {
-					tobj->Veterancy.Set_Elite(true);
+					tobj->Veterancy.Set_Elite(false);
 				}
 
 				if (!hptr->Is_Human_Player()) {
@@ -2575,13 +3071,22 @@ static void Create_Units(bool official)
 				}
 			}
 		}
+	}
 
-		if (hptr->Is_Human_Player()) {
-			for (int depl = 0; depl < deployed_list.Count(); depl++) {
-				deployed_list[depl]->Scatter(COORD_NONE);
-			}
+	/*
+	 * An observer starts looking at somebody's start position, or at the middle of the map when
+	 * nobody plays, and never holds a position of its own.
+	 */
+	for (HousesType house = HOUSE_FIRST; house < Houses.Count(); house++) {
+		HouseClass * hptr = Houses[house];
+		if (hptr == NULL || !hptr->IsObserver) continue;
+
+		centroid = Cell(Map.MapRect.X + Map.MapRect.Width / 2, Map.MapRect.Y + Map.MapRect.Height / 2);
+		if (homes.Count() > 0) {
+			centroid = homes[Random_Pick(0, homes.Count() - 1)];
 		}
-		deployed_list.Clear();
+
+		hptr->Center = Coord(centroid);
 	}
 	DebugString("Finished unit generation. Random number is %d\n", Random_Pick(0, 65535));
 
@@ -2594,6 +3099,8 @@ static void Create_Units(bool official)
  * INPUT:                                                                                      *
  *      obj      ptr to object to Unlimbo                                                      *
  *      cell      center of search area                                                        *
+ *      min_dist  nearest ring of cells around the center to try                               *
+ *      max_dist  farthest ring of cells around the center to try                              *
  *                                                                                             *
  * OUTPUT:                                                                                     *
  *      true = object was placed; false = it wasn't                                            *
@@ -2604,7 +3111,7 @@ static void Create_Units(bool official)
  * HISTORY:                                                                                    *
  *   06/09/1995 BRR : Created.                                                                 *
  *=============================================================================================*/
-int Scan_Place_Object(ObjectClass * obj, Cell const & cell)
+int Scan_Place_Object(ObjectClass * obj, Cell const & cell, int min_dist, int max_dist)
 {
 	int dist;               // for object placement
 	FacingType rot;         // for object placement
@@ -2634,7 +3141,7 @@ int Scan_Place_Object(ObjectClass * obj, Cell const & cell)
 	**	If that fails, go to the next distance.
 	**	This ensures that the closest coordinates are filled first.
 	*/
-	for (dist = 1; dist < 32; dist++) {
+	for (dist = min_dist; dist <= max_dist; dist++) {
 
 		/*
 		**	Pick a random starting direction
@@ -2674,7 +3181,7 @@ int Scan_Place_Object(ObjectClass * obj, Cell const & cell)
 					skipit = true;
 				}
 
-				if (!skipit) {
+				if (Map.In_Radar(newcell) && !skipit) {
 					/*
 					**	Only attempt to Unlimbo the object if:
 					**	- there is no techno in the cell
@@ -2879,18 +3386,17 @@ static Cell const Clip_Move(Cell const & cell, FacingType facing, int dist)
 /// The elapsed mission clock is halted across the write so that the time recorded is the
 /// one the player will be given back when the game is resumed.
 /// </summary>
-void ScenarioClass::Save(IStream * stream) const
+void ScenarioClass::Save(SaveStreamClass & stream) const
 {
 	DebugString("Scenario Save: ElapsedTimer = %d\n", (int)ElapsedTimer);
 	ElapsedTimer.Stop();
 
-	SaveStreamClass savestream(stream, SaveStreamClass::MODE_SAVE);
 
 	/*
 	 * One member list serves both directions, so it cannot be declared const even though
 	 * writing changes nothing.
 	 */
-	const_cast<ScenarioClass *>(this)->Serialize(savestream);
+	const_cast<ScenarioClass *>(this)->Serialize(stream);
 
 	ElapsedTimer.Start();
 }
@@ -2901,13 +3407,12 @@ void ScenarioClass::Save(IStream * stream) const
 /// The elapsed mission clock is halted across the read for the same reason it is halted
 /// across the write, so that it does not advance over the value coming back in.
 /// </summary>
-void ScenarioClass::Load(IStream * stream)
+void ScenarioClass::Load(SaveStreamClass & stream)
 {
 	ElapsedTimer.Stop();
 
-	SaveStreamClass savestream(stream, SaveStreamClass::MODE_LOAD);
-	savestream.Set_Context("ScenarioClass");
-	Serialize(savestream);
+	stream.Set_Context("ScenarioClass");
+	Serialize(stream);
 
 	ElapsedTimer.Start();
 	DebugString("Scenario Load: ElapsedTimer = %d\n", (int)ElapsedTimer);
@@ -2935,7 +3440,6 @@ void ScenarioClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(ShroudTimer);
 	stream.Serialize(FogTimer);
 	stream.Serialize(IceGrowthTimer);
-	stream.Serialize(VeinGrowthTimer);
 	stream.Serialize(AmbientChangeTimer);
 	stream.Serialize(Scenario);
 	stream.Serialize(Theater);
@@ -2951,6 +3455,10 @@ void ScenarioClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(BriefingText);
 	stream.Serialize(TransitTheme);
 	stream.Serialize(PlayerHouse);
+	stream.Serialize(PlayerSide);
+	stream.Serialize(LoadScreen);
+	stream.Serialize(LoadScreenX);
+	stream.Serialize(LoadScreenY);
 	stream.Serialize(CarryOverPercent);
 	stream.Serialize(CarryOverCap);
 	stream.Serialize(Percent);
@@ -2959,6 +3467,7 @@ void ScenarioClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(Views);
 	stream.Serialize(BridgeCount);
 	stream.Serialize(IsFreeRadar);
+	stream.Serialize(IsFreeRadarOnLowPower);
 	stream.Serialize(IsTrainCargo);
 	stream.Serialize(IsTibGrowth);
 	stream.Serialize(IsVeinGrowth);
@@ -2975,7 +3484,6 @@ void ScenarioClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(IsMoneyTiberium);
 	stream.Serialize(IsTiberiumDeathToVisceroid);
 	stream.Serialize(IsIgnoreGlobalAITriggers);
-	stream.Serialize(IsGDI);
 	stream.Serialize(IsMultiplayerOnly);
 	stream.Serialize(IsRandom);
 	stream.Serialize(IsCrateBeenPickedUp);
@@ -3005,6 +3513,24 @@ void ScenarioClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(SpeechSide);
 	stream.Serialize(Stage);
 	stream.Serialize(IsInputLocked);
+	stream.Serialize(IsMPAIBaseNodes);
+	// The scenario file is always kept, but a save includes it only where the deployment asks.
+	if (stream.Is_Loading() || DeploymentConfig.CarryScenarioFile) {
+		stream.Serialize(SourceFile);
+	} else {
+		ScenarioFileClass none;
+		stream.Serialize(none);
+	}
+}
+
+
+/// <summary>
+/// Does the computer build as it does in a campaign: from the scenario's base plan, at the
+/// plan's cells, with no skirmish power or money interventions?
+/// </summary>
+bool ScenarioClass::Is_Campaign_Base_AI(void) const
+{
+	return(Session.Type == GAME_NORMAL || IsMPAIBaseNodes);
 }
 
 
@@ -3233,6 +3759,7 @@ bool ScenarioClass::Read_Local_INI(CCINIClass const & ini)
 
 	for (index = 0; index < ARRAY_SIZE(LocalFlags); index++) {
 		LocalFlags[index].VariableName[0] = '\0';
+		LocalFlags[index].Value = false;
 	}
 
 	char const * const SECTION = "VariableNames";
@@ -3269,8 +3796,8 @@ bool ScenarioClass::Write_Local_INI(CCINIClass & ini) const
 	int length = ARRAY_SIZE(LocalFlags);
 	for (int index = 0; index < length; index++) {
 		if (LocalFlags[index].VariableName[0] != '\0') {
-			wsprintf(index_buffer, "%d", index);
-			wsprintf(buffer, "%s,%d", LocalFlags[index].VariableName, LocalFlags[index].Value ? 1 : 0);
+			snprintf(index_buffer, sizeof(index_buffer), "%d", index);
+			snprintf(buffer, sizeof(buffer), "%s,%d", LocalFlags[index].VariableName, LocalFlags[index].Value ? 1 : 0);
 			ini.Put_String(SECTION, index_buffer, buffer);
 		}
 	}
@@ -3359,8 +3886,10 @@ bool ScenarioClass::Read_INI(CCINIClass const & ini)
 	IsTibGrowth = ini.Get_Bool(BASIC, "TiberiumGrowthEnabled", IsTibGrowth);
 	IsVeinGrowth = ini.Get_Bool(BASIC, "VeinGrowthEnabled", IsVeinGrowth);
 	IsIceGrowth = ini.Get_Bool(BASIC, "IceGrowthEnabled", IsIceGrowth);
+	IsMPAIBaseNodes = ini.Get_Bool(BASIC, "UseMPAIBaseNodes", IsMPAIBaseNodes);
 	IsTiberiumDeathToVisceroid = ini.Get_Bool(BASIC, "TiberiumDeathToVisceroid", IsTiberiumDeathToVisceroid);
 	IsFreeRadar = ini.Get_Bool(BASIC, "FreeRadar", IsFreeRadar);
+	IsFreeRadarOnLowPower = ini.Get_Bool(BASIC, "FreeRadarOnLowPower", IsFreeRadarOnLowPower);
 	Home = ini.Get_Int(BASIC, "HomeCell", Home);
 	AltHome = ini.Get_Int(BASIC, "AltHomeCell", AltHome);
 	RequiredAddOn = (AddonType)ini.Get_Int(BASIC, "RequiredAddOn", RequiredAddOn);
@@ -3491,8 +4020,10 @@ bool ScenarioClass::Write_INI(CCINIClass & ini, bool mplayer) const
 	ini.Put_Bool(BASIC, "TiberiumGrowthEnabled", IsTibGrowth);
 	ini.Put_Bool(BASIC, "VeinGrowthEnabled", IsVeinGrowth);
 	ini.Put_Bool(BASIC, "IceGrowthEnabled", IsIceGrowth);
+	ini.Put_Bool(BASIC, "UseMPAIBaseNodes", IsMPAIBaseNodes);
 	ini.Put_Bool(BASIC, "TiberiumDeathToVisceroid", IsTiberiumDeathToVisceroid);
 	ini.Put_Bool(BASIC, "FreeRadar", IsFreeRadar);
+	ini.Put_Bool(BASIC, "FreeRadarOnLowPower", IsFreeRadarOnLowPower);
 
 	ini.Put_Int(BASIC, "InitTime", InitTime);
 
@@ -3528,11 +4059,10 @@ int Adjust_To_CPU_Timing(int time)
 	static const double TIME_SCALE = 200;
 
 	int cpu_type;
-	bool mmx;
 
 	int speed = 0;
 
-	Get_CPU_Type(cpu_type, mmx, NULL, 0);
+	Get_CPU_Type(cpu_type, NULL, 0);
 
 	if (cpu_type > PROC_PENTIUM_PRO) {
 		time = (int)(time * P_SIX_TWEAK);
@@ -3558,22 +4088,22 @@ int Adjust_To_CPU_Timing(int time)
 /// This routine is used by the multiplayer sync check, which compares the CRC taken on
 /// each machine in order to spot a game that has drifted out of step.
 /// </summary>
-void ScenarioClass::Compute_CRC(CRCEngine & crc) const
+/// <param name="checkpoints">When not null, receives the running checksum after each group
+/// of values.</param>
+void ScenarioClass::Compute_CRC(CRCEngine & crc, std::vector<StateHash::Checkpoint> * checkpoints) const
 {
-	crc(Description);
-	crc(IntroMovie);
-	crc(BriefMovie);
-	crc(BriefingText);
-	crc(WinMovie);
-	crc(LoseMovie);
-	crc(ActionMovie);
-	crc(PostScoreMovie);
-	crc(PreMapSelectMovie);
-	crc(PlayerHouse);
+	auto checkpoint = [&](char const * label) {
+		if (checkpoints != nullptr) {
+			checkpoints->push_back({label, (unsigned int)crc()});
+		}
+	};
+
+	// The movies and the transit theme are left out: each is a position in a list that every
+	// installation builds from its own ART.INI or THEME.INI, and none affects the simulation.
 	crc(Percent);
-	crc(TransitTheme);
 	crc(CarryOverPercent);
 	crc(IsMultiplayerOnly);
+	crc(IsMPAIBaseNodes);
 	crc(IsInheritTimer);
 	crc(CarryOverCap / 100);
 	crc(BridgeCount);
@@ -3587,18 +4117,19 @@ void ScenarioClass::Compute_CRC(CRCEngine & crc) const
 	crc(IsTruckCrate);
 	crc(Percent);
 	crc(StartingDropships);
+	checkpoint("settings");
 	crc((int)MissionTimer);
 	crc((int)ShroudTimer);
 	crc((int)FogTimer);
 	crc((int)IceGrowthTimer);
-	crc((int)VeinGrowthTimer);
-	crc((int)ElapsedTimer);
+	checkpoint("timers");
 	crc(Difficulty);
 	crc(CDifficulty);
 	crc(Theater);
 	crc(GroundLight);
 	crc(LevelLight);
 	crc(IsFreeRadar);
+	crc(IsFreeRadarOnLowPower);
 	crc(IonAmbientLight);
 	crc(IonRedTint);
 	crc(IonGreenTint);
@@ -3608,6 +4139,53 @@ void ScenarioClass::Compute_CRC(CRCEngine & crc) const
 	crc(AmbientLight);
 	crc(CurrentAmbientLight);
 	crc(DesiredAmbientLight);
+	checkpoint("difficulty and lighting");
+
+	crc((bool)Special.IsCaptureTheFlag);
+	crc((bool)Special.IsInert);
+	crc((bool)Special.IsTGrowth);
+	crc((bool)Special.IsTSpread);
+	crc((bool)Special.IsMCVDeploy);
+	crc((bool)Special.IsInitialVeteran);
+	crc((bool)Special.IsAllianceFixed);
+	crc((bool)Special.IsHarvesterImmune);
+	crc((bool)Special.IsFogOfWar);
+	crc((bool)Special.IsDestroyBridges);
+	crc((bool)Special.IsScrapMetal);
+	checkpoint("special options");
+	crc(UniqueID);
+	crc(RandomNumber.Index_1());
+	crc(RandomNumber.Index_2());
+	crc(RandomNumber.Peek());
+	checkpoint("unique ID and generator");
+	for (int i = 0; i < WAYPT_COUNT; i++) {
+		crc(Waypoint[i].X);
+		crc(Waypoint[i].Y);
+	}
+	checkpoint("waypoints");
+	crc((int)AmbientChangeTimer);
+	crc(Scenario);
+	checkpoint("light timer and number");
+	for (int i = 0; i < SCEN_GLOBAL_COUNT; i++) {
+		crc(GlobalFlags[i].Value);
+	}
+	checkpoint("globals");
+	for (int i = 0; i < SCEN_LOCAL_COUNT; i++) {
+		crc(LocalFlags[i].Value);
+	}
+	checkpoint("locals");
+	crc(IsTrainCargo);
+	crc(IsTibGrowth);
+	crc(IsVeinGrowth);
+	crc(IsIceGrowth);
+	crc(IsBridgeChanged);
+	crc(IsGlobalChanged);
+	crc(IsAmbientLightChanged);
+	crc(IsTiberiumDeathToVisceroid);
+	crc(IsRandom);
+	crc(IsCrateBeenPickedUp);
+	crc((int)RequiredAddOn);
+	checkpoint("flags");
 }
 
 
@@ -3709,21 +4287,31 @@ bool ScenarioClass::Is_Valid_Waypoint(WAYPOINT waypoint) const
 
 /// <summary>
 /// Reads the waypoint list from an INI database.
-/// The cells named are also flagged as waypoints so that the editor can display them.
+/// No cell is touched, so this may run before the map itself has been read.
 /// </summary>
 void ScenarioClass::Read_Waypoints(CCINIClass const & ini)
 {
 	char buf[20];
 
 	for (int i = 0; i < WAYPT_COUNT; i++) {
-		wsprintf(buf, "%d", i);
+		snprintf(buf, sizeof(buf), "%d", i);
 		int val = ini.Get_Int("Waypoints", buf, 0);
 		if (val == 0) {
 			Waypoint[i] = CELL_NONE;
 		} else {
 			Waypoint[i] = Cell(val % 1000, val / 1000);
 		}
+	}
+}
 
+
+/// <summary>
+/// Flags the cell under every placed waypoint so that the editor can display them.
+/// </summary>
+/// <remarks>Call this once the map's cells exist, since initializing them clears the flags.</remarks>
+void ScenarioClass::Flag_Waypoint_Cells(void)
+{
+	for (int i = 0; i < WAYPT_COUNT; i++) {
 		if (Is_Valid_Waypoint(i)) {
 			Get_Waypoint_CellClass(i)->IsWaypoint = 1;
 		}
@@ -3743,7 +4331,7 @@ void ScenarioClass::Write_Waypoints(CCINIClass & ini) const
 	ini.Clear(WAYNAME);
 	for (int i = 0; i < WAYPT_COUNT; i++) {
 		if (Waypoint[i] != CELL_NONE) {
-			wsprintf(entry, "%d", i);
+			snprintf(entry, sizeof(entry), "%d", i);
 			ini.Put_Int(WAYNAME, entry, Waypoint[i].Y * 1000 + Waypoint[i].X);
 		}
 	}

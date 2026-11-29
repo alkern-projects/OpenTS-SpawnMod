@@ -8,12 +8,13 @@ when_omitted:
   value: "no"
 ---
 
-The flag is read after the overlay's shape has already been fetched from the archives under its [Image ID](/keys/image/), so an overlay whose artwork is present is holding it before the setting is consulted. What the flag then skips is the later work: the shape is not fetched again as the theater is set up, and the theater-named copy is not fetched again when a saved game is restored — though the restore does re-attach the archive's copy, which puts the release below back in reach. An overlay that reaches a draw with no shape reads one from disk at that moment and holds it for the rest of the session.
+```ini title="art.ini"
+[BTIB01]
+DemandLoad=yes
+```
 
-:::caution[Only a theater-aware overlay can be demand loaded]
-The deferred read builds its filename only for a [`Theater=yes`](/keys/theater/) or [`NewTheater=yes`](/keys/newtheater/) overlay. On any other overlay no name is built at all: the read is made against a name buffer nothing ever wrote, and the type is left with no artwork of its own to draw.
-:::
+With `DemandLoad=yes`, the overlay's shape is loaded when a scenario starts or a saved game is loaded, rather than with the rest of the rules, and stays loaded until the next scenario or saved game is loaded. The file can be loose or in any archive.
 
-:::danger[The release hands back memory the type may never have allocated]
-The type releases whatever its shape pointer holds when it is destroyed, and again as the theater is set up if it is [`Theater=yes`](/keys/theater/) or [`NewTheater=yes`](/keys/newtheater/). Only a shape this flag actually deferred is a block the type allocated for itself; the pointer left by the earlier fetch belongs to the archive it was read from, and handing that back corrupts the heap: the game may fault there or at a later, unrelated allocation.
-:::
+A demand-loaded shape is a separate copy for each overlay type. Two overlay types with the same [Image ID](/keys/image/) each load their own copy.
+
+The file name is formed the same way as for any overlay. An ordinary overlay loads its Image ID with a `.SHP` extension. [`Theater=yes`](/keys/theater/) uses the theater's extension instead, and [`NewTheater=yes`](/keys/newtheater/) rewrites the `.SHP` name for the theater.

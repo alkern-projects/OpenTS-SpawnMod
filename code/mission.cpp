@@ -49,14 +49,19 @@
 
 #include "_bench.h"
 #include "_mission.h"
+#include "_rules.h"
 #include "bench.h"
 #include "ccini.h"
 #include "globals.h"
 #include "incdec.h"
 #include "mono.h"
+#include "rules.h"
 #include "savestream.h"
+#include "syncrechook.h"
 
 #include "bench.hh"
+
+#include <intrin.h>
 
 
 /***********************************************************************************************
@@ -340,6 +345,8 @@ bool MissionClass::Commence(void)
  *=============================================================================================*/
 void MissionClass::Assign_Mission(MissionType order)
 {
+	Sync_Record_Mission(*this, CurrentMission, order, SYNC_MISSION_ASSIGN, (unsigned)(uintptr_t)_ReturnAddress());
+
 	if (CurrentMission == MISSION_DECONSTRUCTION) return;
 	/*
 	**	Ensure that a MISSION_QMOVE is translated into a MISSION_MOVE.
@@ -429,7 +436,7 @@ bool MissionClass::Is_Recruitable_Mission(MissionType mission)
 	if (mission == MISSION_NONE) {
 		return(true);
 	}
-	return(MissionControl[mission].IsRecruitable);
+	return(Rule->MissionControl[mission].IsRecruitable);
 }
 
 
@@ -576,6 +583,7 @@ void MissionClass::Compute_CRC(CRCEngine &crc) const
 	crc(SuspendedMission);
 	crc(MissionQueue);
 	crc(Status);
+	crc(IsMissionUnloadStandby);
 	crc((int)Timer);
 }
 
@@ -589,7 +597,7 @@ void MissionClass::Compute_CRC(CRCEngine &crc) const
 /// mission.</returns>
 MissionControlClass const & MissionClass::Current_Mission_Control(void) const
 {
-	return(MissionControl[CurrentMission]);
+	return(Rule->MissionControl[CurrentMission]);
 }
 
 

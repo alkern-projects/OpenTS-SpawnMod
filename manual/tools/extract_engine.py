@@ -14,11 +14,13 @@ Usage:
     python manual/tools/extract.py --out <dir>
 """
 
+import functools
 import os
 import re
 
 import json
 
+from io_utils import load_yaml
 import section_selectors
 
 
@@ -80,7 +82,7 @@ VALUE_TYPES = {
     "VocType_List": "list of sounds",
     "VoxType": "EVA speech",
     "VQType": "movie",
-    "RGBClass": "colour (R,G,B)",
+    "RGBClass": "color (R,G,B)",
     "IntList": "list of integers",
     "ArmorType": "ArmorType",
     "CategoryType": "CategoryType",
@@ -93,10 +95,11 @@ VALUE_TYPES = {
     "SpeedType": "SpeedType",
     "MPHType": "speed",
     "Side": "Side",
-    "CLSID": "Locomotor CLSID",
+    "ClassID": "Locomotor class identifier",
     "Owners": "list of HouseTypes",
-    "Scheme_Index": "colour scheme",
+    "Scheme_Index": "color scheme",
     "BuildingType_List": "list of BuildingTypes",
+    "Foot_Type": "UnitType, InfantryType or AircraftType",
     "Entry": "string",
     "TextBlock": "text",
     "UUBlock": "binary block",
@@ -105,8 +108,8 @@ VALUE_TYPES = {
     "Floater_Gravity": "floating point",
     "Speed_Accum": "floating point",
     "Number_Of_Drives": "integer",
-    "Color": "colour",
-    "Color_Scheme": "colour scheme",
+    "Color": "color",
+    "Color_Scheme": "color scheme",
 }
 
 # Common C++ section expressions. Reader-specific variables are classified by
@@ -147,6 +150,7 @@ CONCRETE_TYPES = {
     "TiberiumClass": "Tiberium",
     "CampaignClass": "Campaign",
     "SideClass": "Side",
+    "TheaterClass": "Theater",
 }
 
 # Which file a given concrete type is read from, when the accessor receiver is
@@ -169,6 +173,7 @@ DEFAULT_TYPE_FILE = "rules.ini"
 # applicability.
 RULES_OBJECTS_LOADERS = {
     'HouseTypes': 'HouseTypeClass',
+    'Sides': 'SideClass',
     'SuperWeaponTypes': 'SuperWeaponTypeClass',
     'AnimTypes': 'AnimTypeClass',
     'BuildingTypes': 'BuildingTypeClass',
@@ -184,6 +189,7 @@ RULES_OBJECTS_LOADERS = {
     'ParticleTypes': 'ParticleTypeClass',
     'ParticleSystemTypes': 'ParticleSystemTypeClass',
     'VoxelAnimTypes': 'VoxelAnimTypeClass',
+    'Tiberiums': 'TiberiumClass',
     'miss': 'MissionControlClass',
 }
 
@@ -259,33 +265,20 @@ def computed_key_records(path, cls, raw, body, offset):
 # Small C++ helpers
 # ---------------------------------------------------------------------------
 
+_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\n]*|/\*.*?(?:\*/|\Z)', re.S)
+_NOT_NEWLINE = re.compile(r"[^\n]")
+
+
+def _blank_comment(match):
+    token = match.group()
+    return token if token[0] == '"' else _NOT_NEWLINE.sub(" ", token)
+
+
+# Every scanner strips the same source files, so one process strips each once.
+@functools.lru_cache(maxsize=None)
 def strip_comments(text):
     """Remove // and /* */ comments without disturbing line numbering."""
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        c = text[i]
-        if c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == '\\' else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            out.append(" " * (j - i))
-            i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
-            i = j
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+    return _COMMENT_OR_STRING.sub(_blank_comment, text)
 
 
 def split_args(s):
@@ -370,7 +363,7 @@ GET_CALL_RE = re.compile(
 )
 
 # An entry name is whatever stands to the left of '=', and INISection::Find_Entry
-# looks it up by the CRC of those raw bytes, so digits alone are a real name: a
+# looks it up by the raw bytes of the name, so digits alone are a real name: a
 # map file carries its checksum under [Digest] 1. Requiring a leading letter made
 # that read invisible to every scanner rather than merely unclassified, so no
 # exclusion could be written for it. extract_file, extract_globals.emit and
@@ -856,7 +849,7 @@ GLOBAL_UNITS = [
     ], None),
     ("scenario.cpp", "ScenarioClass", [
         "Read_INI", "Read_Global_INI", "Read_Local_INI", "Read_Waypoints",
-        ":Read_Scenario_INI",
+        ":Read_Scenario_INI", ":Read_Scenario",
     ], {"file": "map file", "group": "scenarios"}),
     ("special.cpp", "SpecialClass", ["Read_INI"],
      {"file": "map file", "group": "scenarios"}),
@@ -873,12 +866,15 @@ GLOBAL_UNITS = [
      {"file": "map file (.mpr)", "group": "multiplayer maps"}),
     ("options.cpp", "OptionsClass", ["Load_Settings"],
      {"group": "client settings"}),
-    ("voc.cpp", "VocClass", ["Fill_In"],
+    # Every sound section and [Defaults] go through the same free functions,
+    # with the section as a parameter; [General] is read with a literal.
+    ("vocini.cpp", "VocClass",
+     [":Read_Sounds", ":Read_Keys", "Read_Channels"],
      {"file": "sound01.ini", "group": "Sounds",
-      "section_vars": {"Name": section_selectors.identifier("sound"),
-                       "Name()": section_selectors.identifier("sound"),
-                       "IniName": section_selectors.identifier("sound")}}),
-    ("theme.cpp", "ThemeControl", ["Fill_In"],
+      "section_vars": {"section": section_selectors.identifier("sound")}}),
+    ("themeini.cpp", "ThemeClass", ["Read_General"],
+     {"file": "theme01.ini", "group": "Themes"}),
+    ("themeini.cpp", "ThemeControl", ["Fill_In"],
      {"file": "theme01.ini", "group": "Themes",
       "section_vars": {"Name": section_selectors.identifier("theme"),
                        "Name()": section_selectors.identifier("theme"),
@@ -972,7 +968,7 @@ KNOWN_DEFAULTS = {
     "DIR_N": "0",
     "CALL_WAIT_CUSTOM": "3",
     "MAX_PLAYERS": "8",
-    "CLSID_TeleportLocomotion": "the Teleport locomotor",
+    "ClassID_TeleportLocomotion": "the Teleport locomotor",
     "CELL_LEPTON_W": "256",
     "4*CELL_LEPTON_W": "1024",
     "9*CELL_LEPTON_W": "2304",
@@ -1023,7 +1019,7 @@ def prettify_default(expr, value_type):
         return e.rstrip("f").replace("f,", ",")
     if re.match(r"^(0[xX][0-9A-Fa-f]+,)+0[xX][0-9A-Fa-f]+$", e):
         return ",".join(str(int(p, 16)) for p in e.split(","))
-    # An unrecognised identifier or expression is code, not an omission value a
+    # An unrecognized identifier or expression is code, not an omission value a
     # modder could type -- retain no candidate rather than something confusing.
     if re.match(r"^[A-Za-z_0-9*/+.()-]+$", e):
         return None
@@ -1401,7 +1397,7 @@ def build(records_by_cls, defaults_by_cls, tree, loader_contexts=None):
             scope.pop('_chain_signature', None)
         entry['scopes'] = _order_shared_route_scopes(entry['key'], coalesced)
 
-    # Entry lookup CRCs the raw bytes (INISection::Find_Entry, code/ini.cpp).
+    # Entry lookup compares the raw bytes of the name (INISection::Find_Entry, code/ini.cpp).
     # INI keys are case-sensitive, so near-miss spellings remain distinct and
     # cross-reference one another as a modding warning.
     by_lower = {}
@@ -1419,7 +1415,7 @@ def load_adjudications():
     if not os.path.exists(ADJUDICATIONS_PATH):
         return {}
     with open(ADJUDICATIONS_PATH, encoding="utf-8") as fh:
-        return _yaml().safe_load(fh) or {}
+        return load_yaml(fh) or {}
 
 
 def apply_adjudications(keys, adjudications):
