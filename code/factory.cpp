@@ -61,6 +61,7 @@
 #include "rules.h"
 #include "savestream.h"
 #include "sun.h"
+#include "spawn.h"
 #include "swizzle.h"
 #include "tracker.h"
 #include "voc.h"
@@ -157,6 +158,21 @@ FactoryClass::~FactoryClass(void)
 void FactoryClass::AI(void)
 {
 	if (!IsSuspended && (Object != NULL || SpecialItem)) {
+
+		/*
+		**	Instant construction cheat: pay what is left of the price and finish now.
+		**	Without enough money, production carries on at the normal pace.
+		*/
+		if (CheatInstantBuild && House == PlayerPtr && SpawnPanelClass::Is_Allowed() && !Has_Completed() && Balance <= House->Available_Money()) {
+			House->Spend_Money(Balance);
+			Balance = 0;
+			Set_Stage(STEP_COUNT);
+			IsSuspended = true;
+			Set_Rate(0);
+			IsDifferent = true;
+			return;
+		}
+
 		for (int index = 0; index < 1; index++) {
 			if (!Has_Completed() && Graphic_Logic() ) {
 				IsDifferent = true;

@@ -53,6 +53,7 @@
 
 
 SpawnPanelClass SpawnPanel;
+bool CheatInstantBuild = false;
 
 
 namespace {

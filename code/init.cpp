@@ -4944,6 +4944,67 @@ class SpawnPanelCommandClass : public CommandClass
 };
 
 
+/// <summary>
+/// Shows a short line of text to the player, used to confirm a cheat.
+/// </summary>
+static void Cheat_Message(char const * text)
+{
+	Session.Messages.Add_Message(NULL, 0, text, PlayerPtr->Scheme, TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW), int(Rule->MessageDelay * TICKS_PER_MINUTE));
+}
+
+
+class InstantBuildCommandClass : public CommandClass
+{
+	public:
+		virtual char const * Get_Unique_Name(void) const {
+			return("InstantBuild");
+		}
+		virtual char const * Get_Display_Name(void) const {
+			return("Instant Construction");
+		}
+		virtual char const * Get_Category(void) const {
+			return(Fetch_String((TXT_INTERFACE)));
+		}
+		virtual char const * Get_Description(void) const {
+			return("Turns instant construction on or off. Your buildings and units finish as soon as their price can be paid. Campaign and skirmish only.");
+		}
+
+		virtual void Execute(void) const {
+			if (!SpawnPanelClass::Is_Allowed()) {
+				return;
+			}
+			CheatInstantBuild = !CheatInstantBuild;
+			Cheat_Message(CheatInstantBuild ? "Instant construction ON" : "Instant construction OFF");
+		}
+};
+
+
+class AddMoneyCommandClass : public CommandClass
+{
+	public:
+		virtual char const * Get_Unique_Name(void) const {
+			return("AddMoney");
+		}
+		virtual char const * Get_Display_Name(void) const {
+			return("Add Money");
+		}
+		virtual char const * Get_Category(void) const {
+			return(Fetch_String((TXT_INTERFACE)));
+		}
+		virtual char const * Get_Description(void) const {
+			return("Gives you 10000 credits. Campaign and skirmish only.");
+		}
+
+		virtual void Execute(void) const {
+			if (!SpawnPanelClass::Is_Allowed()) {
+				return;
+			}
+			PlayerPtr->Refund_Money(10000);
+			Cheat_Message("+10000 credits");
+		}
+};
+
+
 class ManualPlaceCommandClass : public CommandClass
 {
 	public:
@@ -5147,6 +5208,8 @@ static void Init_Commands(void)
 	AllCommands.Add(new ManualPlaceCommandClass);
 
 	AllCommands.Add(new SpawnPanelCommandClass);
+	AllCommands.Add(new InstantBuildCommandClass);
+	AllCommands.Add(new AddMoneyCommandClass);
 
 	const CommandClass * delwpcmd = new DeleteWaypointCommandClass;
 	AllCommands.Add(delwpcmd);
