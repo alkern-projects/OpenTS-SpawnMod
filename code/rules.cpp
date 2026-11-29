@@ -1247,6 +1247,12 @@ bool RulesClass::General(CCINIClass const & ini)
 		VeinDamage = ini.Get_Int(GENERAL, "VeinDamage", VeinDamage);
 		VeinholeTypeClass = TGet_Class(ini, GENERAL, "VeinholeTypeClass", VeinholeTypeClass);
 		MaximumQueuedObjects = ini.Get_Int(GENERAL, "MaximumQueuedObjects", MaximumQueuedObjects);
+
+		/*
+		**	The stock rules cap the production queue at 5. Allow at least 99 so long queues
+		**	(and Shift-click batches) are possible.
+		*/
+		MaximumQueuedObjects = std::max(MaximumQueuedObjects, 99);
 		MaxWaypointPathLength = ini.Get_Int(GENERAL, "MaxWaypointPathLength", MaxWaypointPathLength);
 		TreeStrength = ini.Get_Int(GENERAL, "TreeStrength", TreeStrength);
 		DropPodInfantryMinimum = ini.Get_Int(GENERAL, "DropPodInfantryMinimum", DropPodInfantryMinimum);
