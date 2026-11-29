@@ -9,9 +9,9 @@
   <a href="https://www.patreon.com/c/ZivDero"><img src="https://img.shields.io/badge/Patreon-ZivDero-F96854?logo=patreon&logoColor=white" alt="Patreon"></a>
 </p>
 
-# OpenTS — Alkern fork
+# OpenTS Plus
 
-This fork adds modern RTS controls and a few quality-of-life features on top of
+OpenTS Plus is a modified version of OpenTS. It adds modern RTS controls and a few quality-of-life features on top of
 OpenTS 0.1.0. Everything else is upstream OpenTS.
 
 | Feature | How to use |
