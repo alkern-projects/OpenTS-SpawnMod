@@ -1,15 +1,15 @@
-# OpenTS Plus
+# OpenTS SpawnMod
 
-[![Release](https://img.shields.io/github/v/release/alkern-projects/OpenTS-Plus?include_prereleases&label=release)](https://github.com/alkern-projects/OpenTS-Plus/releases)
-[![Downloads](https://img.shields.io/github/downloads/alkern-projects/OpenTS-Plus/total?label=downloads)](https://github.com/alkern-projects/OpenTS-Plus/releases)
+[![Release](https://img.shields.io/github/v/release/alkern-projects/OpenTS-SpawnMod?include_prereleases&label=release)](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
+[![Downloads](https://img.shields.io/github/downloads/alkern-projects/OpenTS-SpawnMod/total?label=downloads)](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE.md)
 
-OpenTS Plus is a modified version of [OpenTS](https://github.com/OpenTS-Developers/OpenTS),
+OpenTS SpawnMod is a modified version of [OpenTS](https://github.com/OpenTS-Developers/OpenTS),
 the open-source rebuild of the Tiberian Sun engine. It adds modern RTS controls,
 attack move, frame-rate independent scrolling and a set of single-player cheats.
 Everything else is upstream OpenTS 0.1.0.
 
-![Gameplay](plus/gameplay.jpg)
+![Gameplay](screenshots/gameplay.jpg)
 
 ## Features
 
@@ -21,7 +21,7 @@ Everything else is upstream OpenTS 0.1.0.
 | **Attack move** | Press the hotkey, then left click a destination. The selected units guard that area and engage enemies they meet, like a Ctrl+Alt click. Right click cancels. Works on the radar too. |
 | **Frame-rate independent scrolling** | Edge and drag scrolling run at the same speed on every computer instead of speeding up with the frame rate, so the Scroll Rate slider works again on fast PCs. |
 
-![Attack move: five Mammoth Mk IIs ordered across the map with the A key](plus/attack-move.jpg)
+![Attack move: five Mammoth Mk IIs ordered across the map with the A key](screenshots/attack-move.jpg)
 <p align="center"><i>Attack move: press A, then click the destination.</i></p>
 
 ### Cheats (campaign and skirmish only)
@@ -34,10 +34,10 @@ Everything else is upstream OpenTS 0.1.0.
 
 Cheats change the game on your machine only, so they are disabled in multiplayer.
 
-![Spawn panel on the Vehicles tab with Fast Build on](plus/spawn-panel.jpg)
+![Spawn panel on the Vehicles tab with Fast Build on](screenshots/spawn-panel.jpg)
 <p align="center"><i>Spawn panel (F5): pick a unit, choose owner and quantity, click the map.</i></p>
 
-![Spawn panel on the Buildings tab](plus/spawn-buildings.jpg)
+![Spawn panel on the Buildings tab](screenshots/spawn-buildings.jpg)
 <p align="center"><i>Every building is available too, with Fast Build and +10000 Credits buttons at the bottom.</i></p>
 
 ## Default keys
@@ -58,7 +58,7 @@ where they can be rebound. If your `KEYBOARD.INI` already binds A to
 
 1. Install Tiberian Sun from Command & Conquer The Ultimate Collection on Steam or the EA App.
 2. Back up the `Game.exe` in the Tiberian Sun folder.
-3. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-Plus/releases)
+3. Download the latest zip from [Releases](https://github.com/alkern-projects/OpenTS-SpawnMod/releases)
    and extract it into the Tiberian Sun folder.
 4. Turn on the modern mouse in `SUN.INI` and add the keys to `KEYBOARD.INI`:
 
@@ -85,8 +85,8 @@ Same as upstream ([docs/BUILDING.md](docs/BUILDING.md)): Visual Studio 2022 with
 the C++ workload, ATL/MFC and CMake.
 
 ```powershell
-git clone --recurse-submodules https://github.com/alkern-projects/OpenTS-Plus
-cd OpenTS-Plus
+git clone --recurse-submodules https://github.com/alkern-projects/OpenTS-SpawnMod
+cd OpenTS-SpawnMod
 cmake -S . -B build -G "Visual Studio 17 2022" -A Win32
 cmake --build build --config Release --target OpenTS
 ```
@@ -95,7 +95,7 @@ The output is `build/bin/Release/Game.exe`.
 
 ## Credits and license
 
-OpenTS Plus is built on [OpenTS](https://github.com/OpenTS-Developers/OpenTS) by
+OpenTS SpawnMod is built on [OpenTS](https://github.com/OpenTS-Developers/OpenTS) by
 the OpenTS contributors and is licensed under the GNU General Public License,
 version 3 or later, with the additional terms in [LICENSE.md](LICENSE.md). It is
 not affiliated with or endorsed by the OpenTS project or Electronic Arts. Game
